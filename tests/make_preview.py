@@ -11,7 +11,7 @@ html = (root / "static" / "index.html").read_text(encoding="utf-8")
 MOCK = r"""<script>
 /* VORSCHAU: Schein-Server im Browser, nur Testdaten, nichts wird gespeichert */
 (() => {
-  const DB = {users: [], families: [], sessions: null, invites: {}, state: {}, code: 'vorschau1', seq: 1, prefs: {}, subs: new Set(), ver: {}};
+  const DB = {users: [], families: [], sessions: null, invites: {}, state: {}, code: 'vorschau1', seq: 1, prefs: {}, subs: new Set(), ver: {}, persons: []};
   /* Benachrichtigungen simulieren: Service Worker und Push-Dienst gibt es in der Vorschau nicht */
   let pvSub = null;
   const pm = {getSubscription: async () => pvSub, subscribe: async () => (pvSub = {endpoint: 'https://fcm.googleapis.com/vorschau', toJSON: () => ({}), unsubscribe: async () => { pvSub = null; return true; }})};
@@ -35,7 +35,9 @@ MOCK = r"""<script>
   const payload = u => { const f = DB.families.find(x => x.id === u.family_id);
     return {user: {id:u.id, name:u.name, email:u.email, role:u.role, superadmin:u.superadmin, color:u.color},
             family: {id:f.id, name:f.name, ort:f.ort, plz:f.plz, radius:f.radius,
-                     members: DB.users.filter(x => x.family_id === f.id).map(x => ({id:x.id, name:x.name, role:x.role, color:x.color}))}}; };
+                     members: DB.users.filter(x => x.family_id === f.id).map(x => ({id:x.id, name:x.name, role:x.role, color:x.color, diet:x.diet || 'normal'})),
+                     people: [...DB.users.filter(x => x.family_id === f.id).map(x => ({id:x.id, name:x.name, color:x.color, diet:x.diet || 'normal', account:true})),
+                              ...DB.persons.filter(x => x.family_id === f.id).map(x => ({id:x.id, name:x.name, color:x.color, diet:x.diet, account:false}))]}}; };
   function mkUser(fid, email, name, pw, role, sup){
     email = (email || '').trim().toLowerCase();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(email)) throw [400, 'Bitte eine gültige E-Mail-Adresse angeben.'];
@@ -79,7 +81,21 @@ MOCK = r"""<script>
       const me = cur();
       if (!me) return res(401, {error: 'auth', setup: DB.users.length === 0});
       if (path === 'api/me' && method === 'GET') return res(200, payload(me));
-      if (path === 'api/me' && method === 'POST') { if (body.name != null) me.name = body.name.trim() || me.name; if (body.color) me.color = body.color; return res(200, payload(me)); }
+      if (path === 'api/me' && method === 'POST') { if (body.name != null) me.name = body.name.trim() || me.name; if (body.color) me.color = body.color; if (body.diet) me.diet = body.diet; return res(200, payload(me)); }
+      if (path === 'api/family/people' && method === 'POST') {
+        if (me.role !== 'admin') return err(403, 'Nur Admins können Personen anlegen.');
+        if (!(body.name || '').trim()) return err(400, 'Bitte Name angeben (höchstens 60 Zeichen).');
+        DB.persons.push({id: id('p'), family_id: me.family_id, name: body.name.trim(), color: body.color || '#14b8a6', diet: body.diet || 'normal'}); return res(200, payload(me));
+      }
+      { const pm = path.match(/^api\/family\/people\/(.+)$/);
+        if (pm && (method === 'PUT' || method === 'DELETE')) {
+          if (me.role !== 'admin') return err(403, 'Nur Admins.');
+          const t = DB.persons.find(x => x.id === pm[1] && x.family_id === me.family_id) || DB.users.find(x => x.id === pm[1] && x.family_id === me.family_id);
+          if (!t) return err(404, 'Person nicht gefunden.');
+          if (method === 'DELETE') DB.persons = DB.persons.filter(x => x !== t);
+          else { if (body.name != null && !('email' in t)) { if (!body.name.trim()) return err(400, 'Bitte Name angeben (höchstens 60 Zeichen).'); t.name = body.name.trim(); } if (body.color && !('email' in t)) t.color = body.color; if (body.diet) t.diet = body.diet; }
+          return res(200, payload(me));
+        } }
       if (path === 'api/me/password') {
         if (body.old !== me.pw) return err(403, 'Das aktuelle Passwort stimmt nicht.');
         if ((body.new || '').length < 10) return err(400, 'Das Passwort braucht mindestens 10 Zeichen.');
@@ -151,6 +167,6 @@ MOCK = r"""<script>
 html = html.replace("<script>\n'use strict';", MOCK + "<script>\n'use strict';", 1)
 html = html.replace("new URLSearchParams(location.search).get('invite')", "(window.__INVITE ?? new URLSearchParams(location.search).get('invite'))")
 html = html.replace("location.href = location.pathname; },", "window.__INVITE = null; showAuth({mode:'login'}); },")
-html = html.replace("<title>Familie</title>", "<title>Familiendashboard v19 – Vorschau</title>")
+html = html.replace("<title>Familie</title>", "<title>Familiendashboard v20 – Vorschau</title>")
 assert "VORSCHAU" in html and "window.__INVITE" in html
 Path(sys.argv[1]).write_text(html, encoding="utf-8")

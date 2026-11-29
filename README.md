@@ -201,3 +201,17 @@ wird danach aktualisiert.
 
 Tests: `python3 tests/test_sync.py`, `node tests/test_merge.js`, Zwei-Geräte-Test
 `BASE=http://127.0.0.1:18085 CODE=<Code> node tests/e2e_sync.js` gegen einen frischen Server.
+
+## Personen und Ernährung (v20)
+
+Zuweisen kann man im Essensplan und bei Aufgaben „Alle“ oder beliebige Personen per Namen. Personen
+sind alle Konten der Familie plus Personen ohne Konto (z. B. Kinder), die Admins im Profil unter
+„Familie“ anlegen, ändern und entfernen (Tabelle `persons`). Jede Person hat eine Ernährung
+(`normal`/`keto`, `users.diet` bzw. `persons.diet`); jeder stellt seine eigene im Profil ein, Admins
+auch für andere. „nicht keto“ erscheint, wenn eine zugewiesene Person keto isst; der
+Wochenvorschlag trennt an einzelnen Abenden nach Ernährung.
+
+Gespeichert wird `who: "all"` oder eine Liste von Personen-IDs. Alte Werte aus v19 und früher
+(`me`, `partner`, `both`, `kids`) bleiben erhalten und werden bei der Anzeige aufgelöst: „Ich“ =
+erstes Konto, „Partnerin“ = zweites Konto, Kinder = alle Personen ohne Konto. Beim Bearbeiten eines
+Eintrags wird daraus eine feste Namensliste. Test: `python3 tests/test_people.py`.

@@ -77,6 +77,7 @@ ol.steps{margin:6px 0 0;padding-left:20px}ol.steps li{margin:4px 0}
 #toast button{font:inherit;font-weight:600;background:none;border:0;color:var(--bg);text-decoration:underline;cursor:pointer;padding:6px}
 #toast[hidden]{display:none}
 .seg{display:flex;gap:6px;margin:6px 0}
+.seg.wrap{flex-wrap:wrap}.seg.wrap button{flex:1 1 auto}
 .seg button{flex:1;font:inherit;font-size:14px;padding:7px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
 .seg button.on{background:var(--acc);color:var(--acc-ink);border-color:var(--acc)}
 .pick{display:block;width:100%;text-align:left;font:inherit;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:6px 0;cursor:pointer}
@@ -130,7 +131,7 @@ label.fl,div.fl{display:block;font-size:13px;color:var(--mut);margin-top:10px}
 </style>
 </head>
 <body>
-<header><h1>🏡 <span id="fam">Familie</span> <small style="font-size:11px;font-weight:400;color:var(--mut)">v19</small></h1><span id="sync"></span><button id="me" data-a="tab" data-t="profile" aria-label="Profil" hidden></button></header>
+<header><h1>🏡 <span id="fam">Familie</span> <small style="font-size:11px;font-weight:400;color:var(--mut)">v20</small></h1><span id="sync"></span><button id="me" data-a="tab" data-t="profile" aria-label="Profil" hidden></button></header>
 <main id="view"></main>
 <nav><div class="in" id="nav"></div></nav>
 <div id="modal"></div>
@@ -169,7 +170,51 @@ const TPL = [
   {g:'Monatlich', title:'Kleiderschrank der Kinder aussortieren', who:'partner', repeat:'monthly'},
   {g:'Monatlich', title:'Rechnungen & Papierkram', who:'both', repeat:'monthly'},
 ];
-const partnerIn = w => w === 'all' || w === 'partner';
+/* ---------- Personen (seit v20): Zuweisung "all" oder Liste von Personen-IDs ----------
+   Alte Werte (me/partner/both/kids) bleiben gespeichert und werden bei jeder Anzeige aufgelöst:
+   "Ich" = erstes Konto der Familie, "Partnerin" = zweites Konto, Kinder = alle Personen ohne Konto
+   (auch später hinzugefügte). Erst beim Bearbeiten eines Eintrags wird daraus eine feste Namensliste. */
+const PEOPLE = () => (ME && ME.family && ME.family.people) || [];
+const personById = id => PEOPLE().find(p => p.id === id);
+function legacyWho(w){
+  const P = PEOPLE(), acc = P.filter(p => p.account), kids = P.filter(p => !p.account);
+  switch (w) {
+    case 'all': return 'all';
+    case 'me': return acc[0] ? [acc[0].id] : null;
+    case 'partner': return acc[1] ? [acc[1].id] : null;
+    case 'both': return acc[0] && acc[1] ? [acc[0].id, acc[1].id] : null;
+    case 'kids': return acc[0] ? [acc[0].id, ...kids.map(k => k.id)] : null;
+  }
+  return null;
+}
+function whoIds(w){
+  if (w === 'all') return PEOPLE().map(p => p.id);
+  if (Array.isArray(w)) { const ids = w.filter(personById); return ids.length ? ids : PEOPLE().map(p => p.id); }
+  const l = legacyWho(w); return Array.isArray(l) ? l : [];
+}
+function whoLabel(w){
+  if (w === 'all' || w == null) return 'Alle';
+  if (Array.isArray(w)) {
+    const names = w.map(personById).filter(Boolean).map(p => p.name);
+    if (!names.length || (names.length === PEOPLE().length && names.length > 1)) return 'Alle';
+    return names.length > 2 ? names.slice(0, -1).join(', ') + ' & ' + names[names.length - 1] : names.join(' & ');
+  }
+  const l = legacyWho(w); return Array.isArray(l) ? whoLabel(l) : (WHO[w] || 'Alle');
+}
+const isAll = w => w === 'all' || w == null || (Array.isArray(w) && whoLabel(w) === 'Alle');
+const hasKeto = w => whoIds(w).some(id => (personById(id) || {}).diet === 'keto');
+function toggleWho(cur, v){
+  if (v === 'all') return 'all';
+  let ids = isAll(cur) ? [] : whoIds(cur).slice();
+  ids = ids.includes(v) ? ids.filter(x => x !== v) : [...ids, v];
+  if (!ids.length || ids.length === PEOPLE().length) return 'all';
+  return PEOPLE().map(p => p.id).filter(id => ids.includes(id));
+}
+function whoPicker(cur, act){
+  const all = isAll(cur), ids = all ? [] : whoIds(cur);
+  return `<div class="seg wrap"><button type="button" class="${all ? 'on' : ''}" data-a="${act}" data-v="all">Alle</button>` +
+    PEOPLE().map(p => `<button type="button" class="${ids.includes(p.id) ? 'on' : ''}" data-a="${act}" data-v="${esc(p.id)}"><span class="dot" style="background:${esc(p.color)}"></span>${esc(p.name)}${p.diet === 'keto' ? ' 🥑' : ''}</button>`).join('') + '</div>';
+}
 const pad = n => String(n).padStart(2,'0');
 const iso = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
 const parseISO = s => { const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d); };
@@ -739,8 +784,7 @@ const planSlot = (wk, d, slot, create) => {
   if (create) { S.plan[wk] ??= {}; S.plan[wk][d] ??= {}; S.plan[wk][d][slot] ??= []; }
   return (((S.plan[wk] || {})[d] || {})[slot]) || [];
 };
-const DOT = {me:'#3b82f6', partner:'#ec4899'};
-const whoDots = w => (w === 'both' ? ['me','partner'] : w === 'kids' ? ['me'] : [w]).filter(x => DOT[x]).map(x => `<span class="dot" style="background:${DOT[x]}"></span>`).join('');
+const whoDots = w => whoIds(w).map(personById).filter(Boolean).map(p => `<span class="dot" style="background:${esc(p.color)}" title="${esc(p.name)}"></span>`).join('');
 const RHYTHM = {daily:'täglich', weekly:'wöchentlich', biweekly:'alle 2 Wochen', monthly:'monatlich', once:'einmalig'};
 /* Grundtermin ohne Überspringen/Verschieben */
 function baseDue(c, d){
@@ -789,9 +833,9 @@ function entryHTML(e, rm, ref, ctx){
   const r = e.r ? recipeById(e.r) : null;
   const name = e.r ? (r ? r.name : '(gelöschtes Rezept)') : e.t;
   let chips = '';
-  if (e.who !== 'all') chips += `<span class="chip">${WHO[e.who]}</span>`;
+  if (!isAll(e.who)) chips += `<span class="chip">${esc(whoLabel(e.who))}</span>`;
   if (r && r.keto) chips += `<span class="chip">🥑 keto</span>`;
-  if (r && !r.keto && partnerIn(e.who)) chips += `<span class="chip warn">nicht keto</span>`;
+  if (r && !r.keto && hasKeto(e.who)) chips += `<span class="chip warn">nicht keto</span>`;
   const del = rm ? `<button class="icon" data-a="rmEntry" data-wk="${esc(ref.wk)}" data-d="${ref.d}" data-s="${ref.s}" data-i="${ref.i}" aria-label="Entfernen">✕</button>` : '';
   const cx = ctx ? ` data-wk="${esc(ctx.wk)}" data-d="${ctx.d}" data-s="${esc(ctx.s)}"` : '';
   const nm = r ? `<span class="link" data-a="showRecipe" data-id="${r.id}"${cx}>${esc(name)}</span>` : esc(name);
@@ -973,7 +1017,7 @@ function genWeek(o){
       const split = slot === 'breakfast' ? Math.random() < 0.6 : (slot === 'dinner' && dual.has(d));
       if (split) {
         const a = pick(slot, d, r => !r.keto, true);
-        if (a) { put(d, slot, a, 'kids'); const b = pick(slot, d, r => r.keto, false); if (b) put(d, slot, b, 'partner'); continue; }
+        if (a) { put(d, slot, a, o.norm); const b = pick(slot, d, r => r.keto, false); if (b) put(d, slot, b, o.keto); continue; }
       }
       const r = pick(slot, d, r => r.keto, true);
       if (r) put(d, slot, r, 'all');
@@ -1229,7 +1273,7 @@ function viewChores(){
   const skipHTML = skipped.length ? `<h2>Übersprungen (${skipped.length})</h2><div class="card">${skipped.map(({c, d, k}) => `<div class="row"><div class="grow muted">${esc(c.title)} <span class="small">· ${SHORT[wdOf(d)]} ${fmtDate(d)}</span></div><button class="btn" data-a="unskip" data-id="${c.id}" data-d="${k}">↩ wieder einblenden</button></div>`).join('')}</div>` : '';
   return `<div class="bar"><button class="btn" data-a="cwk" data-n="-1">‹</button><b class="sp" style="text-align:center">Haushalt · KW ${isoWeek(mon)} · ${fmtDate(mon)}–${fmtDate(addDays(mon, 6))}</b><button class="btn" data-a="cwk" data-n="1">›</button></div>
     <div class="bar"><div class="sp"><div class="muted small">${done} von ${total} erledigt</div><div class="pbar"><div style="width:${pct}%"></div></div></div>${isCur ? '' : '<button class="btn" data-a="cwk" data-n="0">Diese Woche</button>'}<button class="btn" data-a="tpl">📋 Vorlagen</button><button class="btn pri" data-a="addChore" data-d="${tk}">＋ Aufgabe</button></div>
-    <div class="muted small legend"><span class="dot" style="background:${DOT.me}"></span> Ich <span class="dot" style="background:${DOT.partner}"></span> Partnerin · beide Punkte = Beide · 🔁 wiederkehrend</div>
+    <div class="muted small legend">${PEOPLE().map(x => `<span class="dot" style="background:${esc(x.color)}"></span>${esc(x.name)}`).join(' ')} · 🔁 wiederkehrend</div>
     ${wrap}${overdue}${days}${skipHTML}`;
 }
 
@@ -1239,7 +1283,7 @@ function pickList(){
   const m = ui.modal, q = (m.q || '').toLowerCase();
   const list = S.recipes.filter(r => r.name.toLowerCase().includes(q)).sort((a,b)=>a.name.localeCompare(b.name,'de'));
   return list.map(r => {
-    const bad = !r.keto && partnerIn(m.who);
+    const bad = !r.keto && hasKeto(m.who);
     return `<button class="pick ${bad?'dim':''}" data-a="pickRecipe" data-id="${r.id}"><b>${esc(r.name)}</b><div>${r.keto?'<span class="chip">🥑 keto</span>':''}${r.kid?'<span class="chip">👶 kindgerecht</span>':''}${bad?'<span class="chip warn">nicht keto</span>':''}</div></button>`;
   }).join('') || '<div class="muted">Kein Rezept gefunden.</div>';
 }
@@ -1248,9 +1292,8 @@ function modalHTML(){
   if (!m) return '';
   if (m.type === 'pick') {
     const slotName = SLOTS.find(s => s[0] === m.s)[1];
-    const seg = [['all','Alle'],['kids','Ich & Kinder'],['partner','Partnerin']].map(([k,l]) => `<button class="${m.who===k?'on':''}" data-a="pickWho" data-v="${k}">${l}</button>`).join('');
     return sheet(`<h3>${DAYS[m.d]} · ${slotName}</h3>
-      <div class="muted small">Für wen?</div><div class="seg">${seg}</div>
+      <div class="muted small">Für wen?</div>${whoPicker(m.who, 'pickWho')}
       <input type="text" id="pq" placeholder="Rezept suchen …" value="${esc(m.q||'')}" data-in="pickq">
       <div id="pl">${pickList()}</div>
       <div class="muted small" style="margin-top:10px">Oder freier Eintrag (z. B. „Reste“, „Restaurant“):</div>
@@ -1286,16 +1329,20 @@ function modalHTML(){
       <h2>Zubereitung</h2>${steps.length ? `<ol class="steps">${steps.map(t=>`<li>${esc(t)}</li>`).join('')}</ol>` : '<div class="muted">Noch keine Zubereitung hinterlegt.</div>'}
       <div class="bar"><button class="btn" data-a="editRecipe" data-id="${r.id}">Bearbeiten</button><span class="sp"></span><button class="btn pri" data-a="close">Schließen</button></div>`);
   }
-  if (m.type === 'gen') return sheet(`<h3>✨ Woche vorschlagen</h3>
-      <p class="muted small">Wählt Rezepte mit überlappenden Zutaten, damit die Einkaufsliste kurz bleibt. Meist gibt es gemeinsame Keto-Gerichte, an einzelnen Abenden getrennt (normal für dich und die Kinder, keto für die Partnerin). Es werden nur leere Plätze gefüllt.</p>
+  if (m.type === 'gen') {
+    const kp = PEOPLE().filter(p => p.diet === 'keto'), np = PEOPLE().filter(p => p.diet !== 'keto'), mixed = kp.length && np.length;
+    const names = l => whoLabel(l.map(p => p.id));
+    return sheet(`<h3>✨ Woche vorschlagen</h3>
+      <p class="muted small">Wählt Rezepte mit überlappenden Zutaten, damit die Einkaufsliste kurz bleibt. Es werden nur leere Plätze gefüllt.${mixed ? ` Meist gibt es gemeinsame Keto-Gerichte, an einzelnen Abenden getrennt (normal für ${esc(names(np))}, keto für ${esc(names(kp))}).` : ''}</p>
       <label class="chk"><input type="checkbox" id="gd" checked> Abendessen</label>
       <label class="chk"><input type="checkbox" id="gl1" checked> Mittagessen am Wochenende</label>
       <label class="chk"><input type="checkbox" id="gl2"> Mittagessen Mo bis Fr</label>
       <label class="chk"><input type="checkbox" id="gb"> Frühstück</label>
-      <label class="chk"><input type="checkbox" id="gk" checked> 🥑 Partnerin isst keto</label>
+      ${mixed ? `<label class="chk"><input type="checkbox" id="gk" checked> 🥑 Keto berücksichtigen (${esc(names(kp))})</label>
       <div class="muted small">An wie vielen Abenden getrennt kochen?</div>
-      <select id="gx">${[0,1,2,3,4].map(i=>`<option value="${i}" ${i===2?'selected':''}>${i}</option>`).join('')}</select>
+      <select id="gx">${[0,1,2,3,4].map(i=>`<option value="${i}" ${i===2?'selected':''}>${i}</option>`).join('')}</select>` : '<p class="muted small">Ernährung (z. B. keto) stellst du im Profil pro Person ein.</p>'}
       <div class="bar"><span class="sp"></span><button class="btn" data-a="close">Abbrechen</button><button class="btn pri" data-a="doGen">Vorschlagen</button></div>`);
+  }
   if (m.type === 'urlimp') return sheet(`<h3>🔗 Rezept von Link</h3>
       <p class="muted small">Link zu einem Rezept einfügen (z. B. von Chefkoch oder einem Blog). Zutaten und Zubereitung werden übernommen, du prüfst sie vor dem Speichern.</p>
       <input type="text" id="urlin" inputmode="url" placeholder="https://…" value="${esc(m.url||'')}" autocomplete="off">
@@ -1304,6 +1351,16 @@ function modalHTML(){
       <input type="text" id="mi" placeholder="z. B. Milch, 2 Paprika …" data-in="manualEnter" autocomplete="off" enterkeyhint="done">
       <label class="row chk"><input type="checkbox" id="mmore" ${m.more?'checked':''}><span>Danach weiteren Artikel eintragen</span></label>
       <div class="bar"><span class="sp"></span><button class="btn" data-a="close">Abbrechen</button><button class="btn pri" data-a="addManual">Hinzufügen</button></div>`);
+  if (m.type === 'person') {
+    const x = m.p, acc = x.account;
+    const sw = COLORS.map(c => `<button type="button" class="${c === x.color ? 'on' : ''}" style="background:${c}" data-a="pickPColor" data-c="${c}" aria-label="Farbe ${c}"></button>`).join('');
+    return sheet(`<h3>${x.id ? (acc ? esc(x.name) : 'Person bearbeiten') : 'Person ohne Konto'}</h3>
+      ${acc ? '<div class="muted small">Name und Farbe ändert die Person selbst in ihrem Konto.</div>' : `<label class="fl" for="ppn">Name</label><input type="text" id="ppn" value="${esc(x.name || '')}" maxlength="60" placeholder="z. B. Mia">
+      <div class="fl">Farbe</div><div class="sw pp">${sw}</div><input type="hidden" id="ppcol" value="${esc(x.color)}">`}
+      <label class="fl" for="ppd">Ernährung</label>${dietSel('ppd', x.diet)}
+      <div class="perr" id="perr5"></div>
+      <div class="bar"><span class="sp"></span><button class="btn" data-a="close">Abbrechen</button><button class="btn pri" data-a="savePerson">Speichern</button></div>`);
+  }
   if (m.type === 'busy') return sheet(`<h3>${esc(m.text)}</h3><div class="muted">Das dauert ein paar Sekunden.</div>`);
   if (m.type === 'msg') return sheet(`<h3>${esc(m.title)}</h3><p>${esc(m.text)}</p><div class="bar"><span class="sp"></span><button class="btn pri" data-a="close">OK</button></div>`);
   if (m.type === 'act') {
@@ -1325,7 +1382,7 @@ function modalHTML(){
     const sel = (id, opts, cur) => `<select id="${id}">${opts.map(([v,l])=>`<option value="${v}" ${String(cur)===String(v)?'selected':''}>${l}</option>`).join('')}</select>`;
     return sheet(`<h3>${c.id?'Aufgabe bearbeiten':'Neue Aufgabe'}</h3>
       <input type="text" id="ct" placeholder="Aufgabe" value="${esc(c.title)}">
-      <div class="muted small">Wer?</div>${sel('cw', [['both','Beide'],['me','Ich'],['partner','Partnerin']], c.who)}
+      <div class="muted small">Wer?</div>${whoPicker(c.who, 'choreWho')}
       <div class="muted small">Wiederholung</div>${sel('cr', [['once','Einmalig'],['daily','Täglich'],['weekly','Wöchentlich'],['biweekly','Alle 2 Wochen'],['monthly','Monatlich']], c.repeat)}
       <div class="muted small">Wochentag (wöchentlich / alle 2 Wochen)</div>${sel('cd', DAYS.map((n,i)=>[i,n]), c.day)}
       <div class="muted small">Datum (einmalig · bei „alle 2 Wochen“ die erste Woche · bei „monatlich“ der Tag im Monat)</div><input type="date" id="cdt" value="${esc(c.date)}">
@@ -1335,7 +1392,7 @@ function modalHTML(){
   if (m.type === 'task') {
     const c = S.chores.find(x => x.id === m.id); if (!c) return '';
     const d = parseISO(m.d), rec = c.repeat !== 'once';
-    return sheet(`<h3>${esc(c.title)}</h3><div class="muted small">${DAYS[wdOf(d)]}, ${fmtDate(d)} · ${RHYTHM[c.repeat]} · ${WHO[c.who]}</div>
+    return sheet(`<h3>${esc(c.title)}</h3><div class="muted small">${DAYS[wdOf(d)]}, ${fmtDate(d)} · ${RHYTHM[c.repeat]} · ${esc(whoLabel(c.who))}</div>
       <div class="actl">
         <button class="btn" data-a="tkTomorrow">➡️ Auf morgen schieben</button>
         <div class="bar"><input type="date" id="tkdate" value="${iso(addDays(d, 1))}"><button class="btn" data-a="tkMove">Verschieben</button></div>
@@ -1349,7 +1406,7 @@ function modalHTML(){
     const groups = {};
     TPL.forEach((t, i) => (groups[t.g] ||= []).push([t, i]));
     return sheet(`<h3>📋 Vorlagen</h3><div class="muted small">Tippen zum Hinzufügen. Danach kannst du jede Aufgabe anpassen.</div>
-      <div class="scrollbox tpl">${Object.entries(groups).map(([g, l]) => `<h2>${g}</h2>${l.map(([t, i]) => { const has = S.chores.some(c => c.title === t.title); return `<button class="pick ${has ? 'dim' : ''}" data-a="tplAdd" data-i="${i}"><b>${has ? '✓ ' : ''}${esc(t.title)}</b><div class="muted small">${RHYTHM[t.repeat]}${t.repeat === 'weekly' || t.repeat === 'biweekly' ? ' · ' + DAYS[t.day] : ''} · ${WHO[t.who]}</div></button>`; }).join('')}`).join('')}</div>
+      <div class="scrollbox tpl">${Object.entries(groups).map(([g, l]) => `<h2>${g}</h2>${l.map(([t, i]) => { const has = S.chores.some(c => c.title === t.title); return `<button class="pick ${has ? 'dim' : ''}" data-a="tplAdd" data-i="${i}"><b>${has ? '✓ ' : ''}${esc(t.title)}</b><div class="muted small">${RHYTHM[t.repeat]}${t.repeat === 'weekly' || t.repeat === 'biweekly' ? ' · ' + DAYS[t.day] : ''} · ${esc(whoLabel(legacyWho(t.who) || 'all'))}</div></button>`; }).join('')}`).join('')}</div>
       <div class="bar"><button class="btn del" data-a="tplClear">Alle Aufgaben entfernen</button><span class="sp"></span><button class="btn pri" data-a="close">Fertig</button></div>`);
   }
   if (m.type === 'invite') return sheet(`<h3>${m.newFamily ? 'Neue Familie einladen' : 'Mitglied einladen'}</h3>
@@ -1436,12 +1493,18 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('mess
   if (t && ME && !ui.modal) { ui.tab = t; window.scrollTo(0, 0); render(); }
 });
 
+const dietSel = (id, cur) => `<select id="${id}"><option value="normal" ${cur !== 'keto' ? 'selected' : ''}>normal</option><option value="keto" ${cur === 'keto' ? 'selected' : ''}>🥑 keto</option></select>`;
+async function peopleDone(r){
+  if (!r.ok) { setErr('perr5', r.j.message || 'Das hat nicht geklappt.'); return false; }
+  ME = r.j; updateHeader(); setSync('✓ gespeichert'); return true;
+}
 function viewProfile(){
   const u = ME.user, f = ME.family, admin = u.role === 'admin';
   const sw = COLORS.map(c => `<button type="button" class="${c === u.color ? 'on' : ''}" style="background:${c}" data-a="pickColor" data-c="${c}" aria-label="Farbe ${c}"></button>`).join('');
   const mem = f.members.map(m => `<div class="mem"><span class="av" style="background:${esc(m.color)}">${esc((m.name[0] || '?').toUpperCase())}</span>
-    <div class="grow"><b>${esc(m.name)}</b>${m.id === u.id ? ' <span class="muted small">(du)</span>' : ''}</div>
+    <div class="grow"><b>${esc(m.name)}</b>${m.id === u.id ? ' <span class="muted small">(du)</span>' : ''}${m.diet === 'keto' ? ' 🥑' : ''}</div>
     <span class="chip">${m.role === 'admin' ? 'Admin' : 'Mitglied'}</span>
+    ${admin && m.id !== u.id ? `<button class="icon" data-a="editPerson" data-id="${esc(m.id)}" aria-label="Ernährung ändern">✎</button>` : ''}
     ${admin && m.id !== u.id ? `<button class="icon" data-a="rmMember" data-id="${esc(m.id)}" data-n="${esc(m.name)}" aria-label="Entfernen">✕</button>` : ''}</div>`).join('');
   const radii = [10, 25, 40, 60, 100];
   if (!radii.includes(f.radius)) radii.push(f.radius);
@@ -1451,6 +1514,7 @@ function viewProfile(){
       <label class="fl" for="pn">Name</label><input type="text" id="pn" value="${esc(u.name)}" maxlength="60" autocomplete="name" required>
       <div class="fl">E-Mail (zum Anmelden)</div><div>${esc(u.email)}</div>
       <div class="fl">Farbe</div><div class="sw">${sw}</div><input type="hidden" id="pcol" value="${esc(u.color)}">
+      <label class="fl" for="pdiet">Ernährung</label>${dietSel('pdiet', (f.members.find(x => x.id === u.id) || {}).diet)}
       <div class="perr" id="perr1"></div>
       <div class="bar"><span class="sp"></span><button class="btn pri" type="submit">Speichern</button></div>
     </form>
@@ -1473,7 +1537,13 @@ function viewProfile(){
         <div class="bar" style="margin-top:0;flex-wrap:nowrap"><input type="text" id="fn" value="${esc(f.name)}" maxlength="60" style="flex:1;width:auto" required${dis}>${admin ? '<button class="btn" type="submit">Speichern</button>' : ''}</div>
         <div class="perr" id="perr3"></div>
       </form>
-      <div class="fl">Mitglieder</div>${mem}
+      <div class="fl">Mitglieder mit Konto</div>${mem}
+      <div class="fl">Ohne Konto (z. B. Kinder)</div>
+      ${(f.people || []).filter(x => !x.account).map(x => `<div class="mem"><span class="av" style="background:${esc(x.color)}">${esc((x.name[0] || '?').toUpperCase())}</span>
+        <div class="grow"><b>${esc(x.name)}</b>${x.diet === 'keto' ? ' 🥑' : ''}</div>
+        ${admin ? `<button class="icon" data-a="editPerson" data-id="${esc(x.id)}" aria-label="Bearbeiten">✎</button><button class="icon" data-a="rmPerson" data-id="${esc(x.id)}" data-n="${esc(x.name)}" aria-label="Entfernen">✕</button>` : ''}</div>`).join('') || '<div class="muted small">Noch niemand.</div>'}
+      ${admin ? '<div class="bar"><button class="btn" data-a="editPerson">＋ Person ohne Konto</button></div>' : ''}
+      <div class="muted small">Alle hier kannst du im Essensplan und bei Aufgaben auswählen.</div>
       ${admin ? `<div class="bar"><button class="btn" data-a="invite">＋ Mitglied einladen</button>${u.superadmin ? '<button class="btn" data-a="inviteFamily">＋ Neue Familie einladen</button>' : ''}</div>` : ''}
     </div>
     <h2>Standort</h2>
@@ -1493,7 +1563,7 @@ async function profDone(r, errId){
   ME = r.j; updateHeader(); setSync('✓ gespeichert'); render();
 }
 const FORMS = {
-  profile: async () => profDone(await api('POST', 'api/me', {name:val('pn'), color:val('pcol')}), 'perr1'),
+  profile: async () => profDone(await api('POST', 'api/me', {name:val('pn'), color:val('pcol'), diet:val('pdiet')}), 'perr1'),
   famname: async () => profDone(await api('PUT', 'api/family', {name:val('fn')}), 'perr3'),
   loc: async () => profDone(await api('PUT', 'api/family', {ort:val('lo'), plz:val('lp'), radius:Number(val('lr'))}), 'perr4'),
   pw: async f => {
@@ -1624,7 +1694,7 @@ const ACT = {
     } catch (e) {}
   },
   add: ds => { ui.modal = {type:'pick', d:Number(ds.d), s:ds.s, who:'all', q:''}; render(); },
-  pickWho: ds => { ui.modal.q = val('pq'); ui.modal.who = ds.v; render(); },
+  pickWho: ds => { ui.modal.q = val('pq'); ui.modal.who = toggleWho(ui.modal.who, ds.v); render(); },
   pickRecipe: ds => { const m = ui.modal; planSlot(ui.week, m.d, m.s, true).push({r:ds.id, who:m.who}); save('plan'); close(); },
   pickText: () => { const t = val('pt').trim(); if (!t) return; const m = ui.modal; planSlot(ui.week, m.d, m.s, true).push({t, who:m.who}); save('plan'); close(); },
   rmEntry: ds => { planSlot(ds.wk, Number(ds.d), ds.s, true).splice(Number(ds.i), 1); save('plan'); render(); },
@@ -1665,7 +1735,9 @@ const ACT = {
   rmPhoto: () => { syncEditor(); ui.modal.photoData = null; ui.modal.photoRemove = true; render(); },
   gen: () => { ui.modal = {type:'gen'}; render(); },
   doGen: () => {
-    const o = {bf:chkd('gb'), lw:chkd('gl1'), lwd:chkd('gl2'), dn:chkd('gd'), keto:chkd('gk'), dual:Number(val('gx'))};
+    const kp = PEOPLE().filter(p => p.diet === 'keto').map(p => p.id), np = PEOPLE().filter(p => p.diet !== 'keto').map(p => p.id);
+    const useKeto = kp.length && np.length && chkd('gk');
+    const o = {bf:chkd('gb'), lw:chkd('gl1'), lwd:chkd('gl2'), dn:chkd('gd'), keto:useKeto ? kp : null, norm:np, dual:useKeto ? Number(val('gx')) : 0};
     const res = genWeek(o); save('plan');
     ui.modal = {type:'msg', title: res.n ? '✨ Woche geplant' : 'Nichts zu planen', text: res.n ? `${res.n} Einträge gesetzt. Die Einkaufsliste hat jetzt ${res.items} Artikel. Zu viel? Entferne einen Eintrag mit ✕ oder wähle über ＋ selbst.` : 'Alle gewählten Plätze sind schon belegt.'};
     render();
@@ -1722,11 +1794,16 @@ const ACT = {
   },
   delAct: () => { if (!confirm('Idee löschen?')) return; S.activities = S.activities.filter(x => x.id !== ui.modal.a.id); save('activities'); close(); },
   chkTask: (ds, el) => { const c = S.chores.find(x => x.id === ds.id); c.done ??= {}; if (el.checked) c.done[ds.d] = true; else delete c.done[ds.d]; save('chores'); render(); },
-  editChore: ds => { const c = ds.id ? structuredClone(S.chores.find(x => x.id === ds.id)) : {id:'', title:'', who:'both', repeat:'weekly', day:wdOf(new Date()), date:iso(new Date())}; ui.modal = {type:'chore', c}; render(); },
-  addChore: ds => { const d = parseISO(ds.d); ui.modal = {type:'chore', c:{id:'', title:'', who:'both', repeat:'once', day:wdOf(d), date:ds.d}}; render(); },
+  choreWho: ds => {
+    const c = ui.modal.c;
+    Object.assign(c, {title:val('ct'), repeat:val('cr'), day:Number(val('cd')), date:val('cdt'), link:chkd('cl') ? 'shop' : ''});
+    c.who = toggleWho(c.who, ds.v); render();
+  },
+  editChore: ds => { const c = ds.id ? structuredClone(S.chores.find(x => x.id === ds.id)) : {id:'', title:'', who:'all', repeat:'weekly', day:wdOf(new Date()), date:iso(new Date())}; ui.modal = {type:'chore', c}; render(); },
+  addChore: ds => { const d = parseISO(ds.d); ui.modal = {type:'chore', c:{id:'', title:'', who:'all', repeat:'once', day:wdOf(d), date:ds.d}}; render(); },
   saveChore: () => {
     const c = ui.modal.c, title = val('ct').trim(); if (!title) return;
-    const data = {title, who:val('cw'), repeat:val('cr'), day:Number(val('cd')), date:val('cdt'), link:chkd('cl') ? 'shop' : ''};
+    const data = {title, who:isAll(c.who) ? 'all' : whoIds(c.who), repeat:val('cr'), day:Number(val('cd')), date:val('cdt'), link:chkd('cl') ? 'shop' : ''};
     if (data.repeat === 'once' && !data.date) data.date = iso(new Date());
     if (data.repeat === 'monthly' && !data.date) data.date = iso(new Date());
     if (data.repeat === 'biweekly' && !data.date) data.date = iso(new Date());
@@ -1751,7 +1828,7 @@ const ACT = {
   tpl: () => { ui.modal = {type:'tpl'}; render(); },
   tplAdd: ds => {
     const t = TPL[Number(ds.i)]; if (S.chores.some(c => c.title === t.title)) return;
-    S.chores.push({id:uid(), title:t.title, who:t.who, repeat:t.repeat, day:t.day ?? 0, date:(t.repeat === 'biweekly' || t.repeat === 'monthly') ? iso(new Date()) : '', link:t.link || '', done:{}, skip:{}, moved:{}});
+    S.chores.push({id:uid(), title:t.title, who:legacyWho(t.who) || 'all', repeat:t.repeat, day:t.day ?? 0, date:(t.repeat === 'biweekly' || t.repeat === 'monthly') ? iso(new Date()) : '', link:t.link || '', done:{}, skip:{}, moved:{}});
     save('chores'); render();
   },
   tplClear: () => { if (!confirm('Wirklich ALLE Aufgaben entfernen?')) return; S.chores = []; save('chores'); render(); },
@@ -1768,6 +1845,31 @@ Object.assign(ACT, {
     const el = document.getElementById('invurl');
     try { await navigator.clipboard.writeText(el.value); } catch (e) { el.select(); document.execCommand('copy'); }
     setSync('✓ Link kopiert');
+  },
+  editPerson: ds => {
+    const x = ds.id ? PEOPLE().find(p => p.id === ds.id) : null;
+    ui.modal = {type:'person', p: x ? {...x} : {id:'', name:'', color:COLORS[(PEOPLE().length + 2) % COLORS.length], diet:'normal', account:false}}; render();
+    if (!x) focusIn('ppn');
+  },
+  pickPColor: ds => {
+    document.getElementById('ppcol').value = ds.c;
+    document.querySelectorAll('.sw.pp button').forEach(b => b.classList.toggle('on', b.dataset.c === ds.c));
+  },
+  savePerson: async () => {
+    const x = ui.modal.p, diet = val('ppd');
+    let r;
+    if (x.account) r = await api('PUT', 'api/family/people/' + x.id, {diet});
+    else {
+      const body = {name:val('ppn'), color:val('ppcol'), diet};
+      r = x.id ? await api('PUT', 'api/family/people/' + x.id, body) : await api('POST', 'api/family/people', body);
+    }
+    if (await peopleDone(r)) close();
+  },
+  rmPerson: async ds => {
+    if (!confirm(`${ds.n} entfernen? Zuweisungen an diese Person zählen danach für alle.`)) return;
+    const r = await api('DELETE', 'api/family/people/' + ds.id);
+    if (!r.ok) { ui.modal = {type:'msg', title:'Nicht möglich', text:r.j.message || 'Das hat nicht geklappt.'}; return render(); }
+    ME = r.j; updateHeader(); render();
   },
   rmMember: async ds => {
     if (!confirm(`${ds.n} aus der Familie entfernen? Das Konto wird gelöscht und auf allen Geräten abgemeldet.`)) return;

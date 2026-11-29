@@ -54,6 +54,14 @@ CREATE TABLE IF NOT EXISTS invites (
     expires INTEGER NOT NULL,
     used_by TEXT
 );
+CREATE TABLE IF NOT EXISTS persons (
+    id TEXT PRIMARY KEY,
+    family_id TEXT NOT NULL REFERENCES families(id),
+    name TEXT NOT NULL,
+    color TEXT NOT NULL DEFAULT '#14b8a6',
+    diet TEXT NOT NULL DEFAULT 'normal',
+    created INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS fkv (
     family_id TEXT NOT NULL REFERENCES families(id),
     k TEXT NOT NULL,
@@ -101,6 +109,8 @@ _DUMMY = hash_pw("dummy-passwort-fuer-gleiche-laufzeit")
 
 def init(c):
     c.executescript(SCHEMA)
+    if "diet" not in [r[1] for r in c.execute("PRAGMA table_info(users)")]:  # seit v20
+        c.execute("ALTER TABLE users ADD COLUMN diet TEXT NOT NULL DEFAULT 'normal'")
 
 
 def user_count(c):
@@ -197,11 +207,58 @@ def session_user(c, token):
     return _user_row(row)
 
 
+DIETS = ("normal", "keto")
+
+
 def family_info(c, family_id):
     row = c.execute("SELECT id, name, ort, plz, radius FROM families WHERE id=?", (family_id,)).fetchone()
-    members = c.execute("SELECT id, name, role, color FROM users WHERE family_id=? ORDER BY created", (family_id,)).fetchall()
+    members = c.execute("SELECT id, name, role, color, diet FROM users WHERE family_id=? ORDER BY created", (family_id,)).fetchall()
+    others = c.execute("SELECT id, name, color, diet FROM persons WHERE family_id=? ORDER BY created", (family_id,)).fetchall()
+    # people: alle, denen man im Essensplan und Haushalt etwas zuweisen kann (Konten zuerst, dann Personen ohne Konto)
+    people = ([{"id": m[0], "name": m[1], "color": m[3], "diet": m[4], "account": True} for m in members] +
+              [{"id": o[0], "name": o[1], "color": o[2], "diet": o[3], "account": False} for o in others])
     return {"id": row[0], "name": row[1], "ort": row[2], "plz": row[3], "radius": row[4],
-            "members": [{"id": m[0], "name": m[1], "role": m[2], "color": m[3]} for m in members]}
+            "members": [{"id": m[0], "name": m[1], "role": m[2], "color": m[3], "diet": m[4]} for m in members],
+            "people": people}
+
+
+def _check_diet(diet):
+    if diet not in DIETS:
+        raise AuthError("Ungültige Ernährung.")
+    return diet
+
+
+def _check_color(color):
+    if not isinstance(color, str) or not COLOR_RE.match(color):
+        raise AuthError("Ungültige Farbe.")
+    return color.lower()
+
+
+def add_person(c, family_id, name, color=None, diet="normal"):
+    """Person ohne Konto (z. B. Kinder) – nur zum Zuweisen im Essensplan und Haushalt."""
+    if c.execute("SELECT COUNT(*) FROM persons WHERE family_id=?", (family_id,)).fetchone()[0] >= 20:
+        raise AuthError("Höchstens 20 Personen ohne Konto.")
+    pid = "p" + secrets.token_hex(5)
+    c.execute("INSERT INTO persons(id, family_id, name, color, diet, created) VALUES(?,?,?,?,?,?)",
+              (pid, family_id, _check_name(name), _check_color(color or "#14b8a6"), _check_diet(diet or "normal"), now()))
+    return pid
+
+
+def update_person(c, family_id, pid, name=None, color=None, diet=None):
+    if not c.execute("SELECT 1 FROM persons WHERE id=? AND family_id=?", (pid, family_id)).fetchone():
+        raise AuthError("Person nicht gefunden.", 404)
+    if name is not None:
+        c.execute("UPDATE persons SET name=? WHERE id=?", (_check_name(name), pid))
+    if color is not None:
+        c.execute("UPDATE persons SET color=? WHERE id=?", (_check_color(color), pid))
+    if diet is not None:
+        c.execute("UPDATE persons SET diet=? WHERE id=?", (_check_diet(diet), pid))
+
+
+def remove_person(c, family_id, pid):
+    if not c.execute("SELECT 1 FROM persons WHERE id=? AND family_id=?", (pid, family_id)).fetchone():
+        raise AuthError("Person nicht gefunden.", 404)
+    c.execute("DELETE FROM persons WHERE id=?", (pid,))
 
 
 def update_family(c, family_id, name=None, ort=None, plz=None, radius=None):
@@ -221,13 +278,13 @@ def update_family(c, family_id, name=None, ort=None, plz=None, radius=None):
         c.execute("UPDATE families SET radius=? WHERE id=?", (radius, family_id))
 
 
-def update_profile(c, user_id, name=None, color=None):
+def update_profile(c, user_id, name=None, color=None, diet=None):
     if name is not None:
         c.execute("UPDATE users SET name=? WHERE id=?", (_check_name(name), user_id))
     if color is not None:
-        if not isinstance(color, str) or not COLOR_RE.match(color):
-            raise AuthError("Ungültige Farbe.")
-        c.execute("UPDATE users SET color=? WHERE id=?", (color.lower(), user_id))
+        c.execute("UPDATE users SET color=? WHERE id=?", (_check_color(color), user_id))
+    if diet is not None:
+        c.execute("UPDATE users SET diet=? WHERE id=?", (_check_diet(diet), user_id))
 
 
 def change_password(c, user_id, old, new, keep_token=None):

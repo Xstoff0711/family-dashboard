@@ -723,7 +723,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             try:
                 with LOCK, db() as c:
-                    auth.update_profile(c, user["id"], body.get("name"), body.get("color"))
+                    auth.update_profile(c, user["id"], body.get("name"), body.get("color"), body.get("diet"))
                     user = auth.session_user(c, self._token())
                     return self._json(200, self._me_payload(c, user))
             except auth.AuthError as e:
@@ -743,6 +743,18 @@ class Handler(BaseHTTPRequestHandler):
                     rl_fail(ip)
                 return self._auth_error(e)
             return self._json(200, {"ok": True})
+        if path == "/api/family/people":  # Person ohne Konto anlegen (Admins)
+            if user["role"] != "admin":
+                return self._json(403, {"error": "bad_request", "message": "Nur Admins können Personen anlegen."})
+            body = self._read_json(4096)
+            if body is None:
+                return
+            try:
+                with LOCK, db() as c:
+                    auth.add_person(c, user["family_id"], body.get("name"), body.get("color"), body.get("diet"))
+                    return self._json(200, self._me_payload(c, user))
+            except auth.AuthError as e:
+                return self._auth_error(e)
         if path == "/api/invites":
             body = self._read_json(4096)
             if body is None:
@@ -875,6 +887,16 @@ class Handler(BaseHTTPRequestHandler):
             if f.is_file():
                 f.unlink()
             return self._json(200, {"ok": True})
+        m = re.fullmatch(r"/api/family/people/(p[0-9a-f]{10})", path)
+        if m:
+            if user["role"] != "admin":
+                return self._json(403, {"error": "bad_request", "message": "Nur Admins können Personen entfernen."})
+            try:
+                with LOCK, db() as c:
+                    auth.remove_person(c, user["family_id"], m.group(1))
+                    return self._json(200, self._me_payload(c, user))
+            except auth.AuthError as e:
+                return self._auth_error(e)
         m = re.fullmatch(r"/api/family/members/(u[0-9a-f]{10})", path)
         if m:
             if user["role"] != "admin":
@@ -908,6 +930,26 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK, db() as c:
                     auth.update_family(c, user["family_id"], body.get("name"), body.get("ort"), body.get("plz"), body.get("radius"))
                     return self._json(200, self._me_payload(c, auth.session_user(c, self._token())))
+            except auth.AuthError as e:
+                return self._auth_error(e)
+        m = re.fullmatch(r"/api/family/people/(p[0-9a-f]{10}|u[0-9a-f]{10})", path)
+        if m:  # Person ändern: ohne Konto (Admins) oder Ernährung eines Kontos der eigenen Familie (Admins)
+            if user["role"] != "admin":
+                return self._json(403, {"error": "bad_request", "message": "Nur Admins können Personen ändern."})
+            body = self._read_json(4096)
+            if body is None:
+                return
+            try:
+                with LOCK, db() as c:
+                    pid = m.group(1)
+                    if pid.startswith("p"):
+                        auth.update_person(c, user["family_id"], pid, body.get("name"), body.get("color"), body.get("diet"))
+                    else:
+                        row = c.execute("SELECT family_id FROM users WHERE id=?", (pid,)).fetchone()
+                        if not row or row[0] != user["family_id"]:
+                            raise auth.AuthError("Person nicht gefunden.", 404)
+                        auth.update_profile(c, pid, diet=body.get("diet"))
+                    return self._json(200, self._me_payload(c, user))
             except auth.AuthError as e:
                 return self._auth_error(e)
         key = path[len("/api/"):]
