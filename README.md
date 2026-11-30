@@ -177,6 +177,7 @@ Root-Zertifikat raus, keine Daten. Danach `docker exec caddy caddy reload --conf
 
 ## Einkauf abschließen (v18)
 
+Seit v24 zählen nur Gerichte ab heute; vergangene Tage der Woche werden ausgeblendet.
 Abhaken legt einen Artikel in den eingeklappten Abschnitt „✓ Im Wagen“; Haken dort entfernen legt
 ihn zurück. „Einkauf abschließen“ löscht eigene Artikel im Wagen, merkt Rezeptzutaten für diese
 Woche als gekauft (`shopping.bought`, sie erscheinen nicht wieder), hakt die nächste offene Aufgabe

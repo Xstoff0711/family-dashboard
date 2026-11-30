@@ -138,7 +138,7 @@ label.fl,div.fl{display:block;font-size:13px;color:var(--mut);margin-top:10px}
 </style>
 </head>
 <body>
-<header><h1>🏡 <span id="fam">Familie</span> <small style="font-size:11px;font-weight:400;color:var(--mut)">v23</small></h1><span id="sync"></span><button id="me" data-a="tab" data-t="profile" aria-label="Profil" hidden></button></header>
+<header><h1>🏡 <span id="fam">Familie</span> <small style="font-size:11px;font-weight:400;color:var(--mut)">v24</small></h1><span id="sync"></span><button id="me" data-a="tab" data-t="profile" aria-label="Profil" hidden></button></header>
 <main id="view"></main>
 <nav><div class="in" id="nav"></div></nav>
 <div id="modal"></div>
@@ -1131,9 +1131,11 @@ function viewRecipes(){
     <div id="rl">${recipeRows()}</div>`;
 }
 
+/* Nur Gerichte ab heute zählen (vergangene Tage brauchen keine Zutaten mehr) */
+const shopDays = () => { const t = iso(new Date()), mon = parseISO(ui.week); return [0,1,2,3,4,5,6].filter(d => iso(addDays(mon, d)) >= t); };
 function shopItems(){
   const map = new Map();
-  for (let d = 0; d < 7; d++) for (const [k] of SLOTS) for (const e of planSlot(ui.week, d, k)) {
+  for (const d of shopDays()) for (const [k] of SLOTS) for (const e of planSlot(ui.week, d, k)) {
     const r = e.r ? recipeById(e.r) : null;
     if (!r) continue;
     for (const line of r.ing) {
@@ -1155,6 +1157,12 @@ function shopState(){
   const bought = items.filter(it => sh.bought[w + it.key]).length;
   return {open, cart, mOpen, mCart, bought, cartN: cart.length + mCart.length, openN: open.length + mOpen.length};
 }
+function shopRangeText(mon){
+  const ds = shopDays();
+  if (!ds.length) return `der KW ${isoWeek(mon)} (Woche ist vorbei)`;
+  if (ds.length === 7) return `der KW ${isoWeek(mon)}`;
+  return `von ${ds.length === 1 ? '' : SHORT[ds[0]] + ' bis '}${ds.length === 1 ? 'heute (' + SHORT[ds[0]] + ')' : SHORT[ds[ds.length - 1]]}, KW ${isoWeek(mon)} · vergangene Tage ausgeblendet`;
+}
 function viewShop(){
   const st = shopState(), mon = parseISO(ui.week);
   const groups = {};
@@ -1171,7 +1179,8 @@ function viewShop(){
       ${ui.cartOpen ? `<div class="muted small">Haken entfernen legt es zurück auf die Liste.</div>${cartRows}` : ''}
       <div class="bar"><span class="sp"></span><button class="btn pri" data-a="finishShop">Einkauf abschließen</button></div>
     </div>` : '';
-  const recipeEmpty = !shopItems().length ? '<div class="card"><div class="empty">Plane Gerichte in der Woche, dann erscheinen hier ihre Zutaten.</div></div>'
+  const recipeEmpty = !shopDays().length ? '<div class="card"><div class="empty">Diese Woche ist vorbei. Mit › geht es zur nächsten Woche.</div></div>'
+    : !shopItems().length ? '<div class="card"><div class="empty">Für die kommenden Tage ist noch nichts geplant. Plane Gerichte in der Woche, dann erscheinen hier ihre Zutaten.</div></div>'
     : !st.open.length ? `<div class="card"><div class="muted small" style="padding:6px 0">Alles erledigt${st.bought ? ` (${st.bought} schon gekauft)` : ''}.</div></div>` : '';
   return `<div class="bar"><button class="btn" data-a="wk" data-n="-1">‹</button><b class="sp" style="text-align:center">Einkauf KW ${isoWeek(mon)}</b><button class="btn" data-a="wk" data-n="1">›</button></div>
     ${allIn ? '<div class="card allin"><b>Alles im Wagen 🎉</b><button class="btn pri" data-a="finishShop">Einkauf abschließen</button></div>' : ''}
@@ -1179,7 +1188,7 @@ function viewShop(){
     <div class="muted small">Von euch selbst hinzugefügt</div>
     <div class="card">${manualRows || '<div class="muted small" style="padding:6px 0">Nichts offen. Tippe auf ＋.</div>'}</div>
     <div class="sech"><h2>🍽️ Zutaten aus den Rezepten</h2></div>
-    <div class="muted small">Automatisch aus den geplanten Gerichten der KW ${isoWeek(mon)}${st.bought && st.open.length ? ` · ${st.bought} schon gekauft` : ''}</div>
+    <div class="muted small">Automatisch aus den geplanten Gerichten ${shopRangeText(mon)}${st.bought && st.open.length ? ` · ${st.bought} schon gekauft` : ''}</div>
     ${auto || recipeEmpty}
     ${cart}
     ${st.cartN || st.bought ? '<div class="bar"><span class="sp"></span><button class="btn" data-a="resetChecks">Häkchen zurücksetzen</button></div>' : ''}
