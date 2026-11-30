@@ -215,3 +215,16 @@ Gespeichert wird `who: "all"` oder eine Liste von Personen-IDs. Alte Werte aus v
 (`me`, `partner`, `both`, `kids`) bleiben erhalten und werden bei der Anzeige aufgelöst: „Ich“ =
 erstes Konto, „Partnerin“ = zweites Konto, Kinder = alle Personen ohne Konto. Beim Bearbeiten eines
 Eintrags wird daraus eine feste Namensliste. Test: `python3 tests/test_people.py`.
+
+## Rezepte teilen und Quelle (v23)
+
+**Teilen ins Dashboard (Android):** Die installierte App (Chrome → „App installieren“ bzw. „Zum
+Startbildschirm hinzufügen“) erscheint im Teilen-Menü als „Familie“. Ein geteilter Link landet unter
+`/teilen?url=…&text=…`; das Dashboard sucht darin den ersten Link, öffnet die Rezepte und startet den
+Link-Import (bei Bedarf nach der Anmeldung). War die App schon vor v23 installiert, einmal entfernen
+und neu hinzufügen, damit Android das Teilen-Ziel übernimmt. iPhone/iPad unterstützen Teilen-Ziele für
+Web-Apps nicht.
+
+**Quelle:** Per Link importierte Rezepte speichern den Link (`src`). Liste und Rezeptansicht zeigen
+dafür einen Knopf ↗ (öffnet das Original in neuem Tab) und „Quelle: <Seite>“. Im Bearbeiten-Dialog
+lässt sich der Link auch nachtragen oder ändern.

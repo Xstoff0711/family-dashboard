@@ -698,7 +698,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(404, {"error": "not found"})
 
     def _static(self, path):
-        rel = {"": "index.html", "/": "index.html", "/einrichten": "einrichten.html"}.get(path, path.lstrip("/"))
+        rel = {"": "index.html", "/": "index.html", "/teilen": "index.html", "/einrichten": "einrichten.html"}.get(path, path.lstrip("/"))
         target = (STATIC / rel).resolve()
         if STATIC not in target.parents and target != STATIC:
             return self._json(403, {"error": "forbidden"})

@@ -82,6 +82,10 @@ ol.steps{margin:6px 0 0;padding-left:20px}ol.steps li{margin:4px 0}
 .seg button.on{background:var(--acc);color:var(--acc-ink);border-color:var(--acc)}
 .pick{display:block;width:100%;text-align:left;font:inherit;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:6px 0;cursor:pointer}
 .pick.dim{opacity:.6}
+.srcbtn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--acc);flex:none;text-decoration:none}
+.srcbtn svg{width:20px;height:20px}
+.vhead{display:flex;align-items:flex-start;gap:10px}.vhead h3{flex:1}
+.srcline{display:inline-flex;gap:6px;align-items:center;color:var(--mut);font-size:13px;text-decoration:none;margin:-4px 0 6px}
 .pickrow{display:flex;align-items:stretch;padding:0;cursor:default}
 .pickrow .pickmain{flex:1;text-align:left;font:inherit;background:none;border:0;color:inherit;padding:10px 12px;cursor:pointer;min-width:0}
 .pickrow .peek{border-left:1px solid var(--line);border-radius:0 12px 12px 0;padding:0 14px;font-size:20px;min-width:52px}
@@ -134,7 +138,7 @@ label.fl,div.fl{display:block;font-size:13px;color:var(--mut);margin-top:10px}
 </style>
 </head>
 <body>
-<header><h1>🏡 <span id="fam">Familie</span> <small style="font-size:11px;font-weight:400;color:var(--mut)">v22</small></h1><span id="sync"></span><button id="me" data-a="tab" data-t="profile" aria-label="Profil" hidden></button></header>
+<header><h1>🏡 <span id="fam">Familie</span> <small style="font-size:11px;font-weight:400;color:var(--mut)">v23</small></h1><span id="sync"></span><button id="me" data-a="tab" data-t="profile" aria-label="Profil" hidden></button></header>
 <main id="view"></main>
 <nav><div class="in" id="nav"></div></nav>
 <div id="modal"></div>
@@ -598,6 +602,22 @@ function startApp(){
   $('#view').innerHTML = '<div class="empty">Lade …</div>';
   load();
 }
+/* Teilen ins Dashboard (Android, installierte App): /teilen?url=…&text=…&title=… */
+let SHARED = null;
+if (location.pathname === '/teilen') {
+  const sp = new URLSearchParams(location.search);
+  const raw = [sp.get('url'), sp.get('text'), sp.get('title')].filter(Boolean).join(' ');
+  const mm = raw.match(/https?:\/\/[^\s<>"]+/);
+  SHARED = mm ? mm[0].replace(/[).,;!?]+$/, '') : '';
+  history.replaceState(null, '', '/');
+}
+function openShared(){
+  if (SHARED === null || readOnly) return;
+  const url = SHARED; SHARED = null;
+  ui.tab = 'recipes';
+  if (!url) { ui.modal = {type:'msg', title:'Kein Link gefunden', text:'Im geteilten Inhalt war kein Link zu einem Rezept.'}; render(); return; }
+  ui.modal = {type:'urlimp', url}; render(); ACT.doLinkImp();
+}
 async function boot(){
   const inv = new URLSearchParams(location.search).get('invite');
   let note = '';
@@ -776,6 +796,7 @@ async function load(){
   }
   render();
   loadEvents();
+  openShared();
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && ME) { poll(); loadEvents(); } });
 document.addEventListener('focusout', () => { if (needRender) setTimeout(() => { if (needRender) softRender(); }, 50); });
@@ -981,6 +1002,7 @@ function syncEditor(){
   r.name = val('rn'); r.keto = chkd('rk'); r.kid = chkd('rc'); r.tm = chkd('rt'); r.meal = val('rm');
   r.ing = val('ri').split('\n').map(s => s.trim()).filter(Boolean);
   r.steps = val('rs').split('\n').map(s => s.trim()).filter(Boolean);
+  const src = val('rsrc').trim(); r.src = /^https?:\/\//i.test(src) ? src : '';
 }
 
 /* Wochenvorschlag: wählt Rezepte mit überlappenden Zutaten, damit die Einkaufsliste kurz bleibt */
@@ -1085,11 +1107,15 @@ function filteredRecipes(){
     return true;
   }).sort((a, b) => a.name.localeCompare(b.name, 'de'));
 }
+/* Link zum Original-Rezept (bei per Link importierten Rezepten) */
+const EXT_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6"/><path d="M10 14 20 4"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>';
+const srcHost = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
+const srcBtn = r => safeUrl(r.src) ? `<a class="srcbtn" href="${esc(safeUrl(r.src))}" target="_blank" rel="noopener noreferrer" title="Original-Rezept auf ${esc(srcHost(r.src))} öffnen" aria-label="Original-Rezept auf ${esc(srcHost(r.src))} öffnen">${EXT_ICON}</a>` : '';
 function recipeRows(){
   const list = filteredRecipes();
   const rows = list.map(r => `
     <div class="row">${thumb(r)}<div class="grow link" data-a="showRecipe" data-id="${r.id}" style="text-decoration:none"><b>${esc(r.name)}</b><div>${r.keto?'<span class="chip">🥑 keto</span>':''}${r.kid?'<span class="chip">👶 kindgerecht</span>':''}${r.tm?'<span class="chip">🌀 Thermomix</span>':''}${(r.steps||[]).length?'':'<span class="chip warn">ohne Zubereitung</span>'}</div></div>
-    <button class="btn" data-a="editRecipe" data-id="${r.id}">Bearbeiten</button></div>`).join('');
+    ${srcBtn(r)}<button class="btn" data-a="editRecipe" data-id="${r.id}">Bearbeiten</button></div>`).join('');
   const active = ui.rf.q || ui.rf.ing || ui.rf.flags.length;
   return `<div class="muted small" style="margin:4px 0">${list.length} von ${S.recipes.length} Rezepten${active ? ' <a class="link" data-a="rfReset">Filter zurücksetzen</a>' : ''}</div>
     <div class="card">${rows || '<div class="empty">Keine passenden Rezepte.</div>'}</div>`;
@@ -1318,6 +1344,8 @@ function modalHTML(){
       <textarea id="ri" rows="8">${esc((r.ing||[]).join('\n'))}</textarea>
       <div class="muted small">Zubereitung, ein Schritt pro Zeile</div>
       <textarea id="rs" rows="8">${esc((r.steps||[]).join('\n'))}</textarea>
+      <div class="muted small">Link zum Original (optional)</div>
+      <input type="text" id="rsrc" inputmode="url" placeholder="https://…" value="${esc(r.src || '')}" autocomplete="off">
       ${m.source==='link'?'<div class="muted small">🔗 Vom Link gelesen. Bitte Mengen prüfen und Keto/Kind-Haken setzen, dann speichern.</div>':''}
       <div class="bar">${r.id?'<button class="btn del" data-a="delRecipe">Löschen</button>':''}<span class="sp"></span><button class="btn" data-a="close">Abbrechen</button><button class="btn pri" data-a="saveRecipe">Speichern</button></div>`);
   }
@@ -1325,7 +1353,8 @@ function modalHTML(){
     const r = recipeById(m.id);
     if (!r) return '';
     const steps = (r.steps || []);
-    return sheet(`<h3>${esc(r.name)}</h3>
+    return sheet(`<div class="vhead"><h3>${esc(r.name)}</h3>${srcBtn(r)}</div>
+      ${safeUrl(r.src) ? `<a class="srcline" href="${esc(safeUrl(r.src))}" target="_blank" rel="noopener noreferrer">Quelle: ${esc(srcHost(r.src))}</a>` : ''}
       ${photoSrc(r)?`<img class="hero" alt="" src="${esc(photoSrc(r))}">`:''}
       <div>${r.keto?'<span class="chip">🥑 keto</span>':''}${r.kid?'<span class="chip">👶 kindgerecht</span>':''}${r.tm?'<span class="chip">🌀 Thermomix</span>':''}</div>
       <h2 style="margin-top:14px">Zutaten</h2>${m.plan ? ingChecklist(r, m.plan) : `<ul class="ings">${r.ing.map(i=>`<li>${esc(i)}</li>`).join('')}</ul>`}
@@ -1668,7 +1697,7 @@ const ACT = {
       const r = await fetch('api/import-url', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url})});
       const d = await r.json().catch(() => ({}));
       if (!r.ok) { ui.modal = {type:'msg', title:'Import nicht möglich', text:d.message || 'Der Link konnte nicht gelesen werden.'}; render(); return; }
-      ui.modal = {type:'recipe', source:'link', r:{id:'', name:d.name, keto:d.keto, kid:d.kid, ing:d.ing, steps:d.steps}}; render();
+      ui.modal = {type:'recipe', source:'link', r:{id:'', name:d.name, keto:d.keto, kid:d.kid, ing:d.ing, steps:d.steps, src:url}}; render();
     } catch (e) {
       ui.modal = {type:'msg', title:'Import nicht möglich', text:'Der Server ist nicht erreichbar.'}; render();
     }
@@ -1729,7 +1758,7 @@ const ACT = {
     syncEditor();
     const m = ui.modal, r = m.r, name = r.name.trim(); if (!name) return;
     const id = r.id || uid();
-    const data = {name, keto:r.keto, kid:r.kid, tm:r.tm, meal:r.meal, ing:r.ing, steps:r.steps};
+    const data = {name, keto:r.keto, kid:r.kid, tm:r.tm, meal:r.meal, ing:r.ing, steps:r.steps, src:r.src || ''};
     let photo = r.photo, local = r.local || null, failed = false;
     if (m.photoData) {
       if (readOnly) local = 'data:image/jpeg;base64,' + m.photoData;
