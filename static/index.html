@@ -131,7 +131,7 @@ label.fl,div.fl{display:block;font-size:13px;color:var(--mut);margin-top:10px}
 </style>
 </head>
 <body>
-<header><h1>🏡 <span id="fam">Familie</span> <small style="font-size:11px;font-weight:400;color:var(--mut)">v20</small></h1><span id="sync"></span><button id="me" data-a="tab" data-t="profile" aria-label="Profil" hidden></button></header>
+<header><h1>🏡 <span id="fam">Familie</span> <small style="font-size:11px;font-weight:400;color:var(--mut)">v21</small></h1><span id="sync"></span><button id="me" data-a="tab" data-t="profile" aria-label="Profil" hidden></button></header>
 <main id="view"></main>
 <nav><div class="in" id="nav"></div></nav>
 <div id="modal"></div>
@@ -1284,7 +1284,7 @@ function pickList(){
   const list = S.recipes.filter(r => r.name.toLowerCase().includes(q)).sort((a,b)=>a.name.localeCompare(b.name,'de'));
   return list.map(r => {
     const bad = !r.keto && hasKeto(m.who);
-    return `<button class="pick ${bad?'dim':''}" data-a="pickRecipe" data-id="${r.id}"><b>${esc(r.name)}</b><div>${r.keto?'<span class="chip">🥑 keto</span>':''}${r.kid?'<span class="chip">👶 kindgerecht</span>':''}${bad?'<span class="chip warn">nicht keto</span>':''}</div></button>`;
+    return `<button class="pick" data-a="pickRecipe" data-id="${r.id}"><b>${esc(r.name)}</b><div>${r.keto?'<span class="chip">🥑 keto</span>':''}${r.kid?'<span class="chip">👶 kindgerecht</span>':''}${bad?'<span class="chip warn">nicht keto</span>':''}</div></button>`;
   }).join('') || '<div class="muted">Kein Rezept gefunden.</div>';
 }
 function modalHTML(){
