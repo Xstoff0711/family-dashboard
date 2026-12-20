@@ -1,0 +1,78 @@
+name: Tests und Image
+
+# Bei jedem Push laufen die Tests. Nur wenn der Stand auf main liegt UND die Tests grün sind,
+# wird das Docker-Image gebaut und in die GitHub-Registry (ghcr.io) gelegt.
+# Der Homeserver holt sich das Image dann selbst (deploy/update.sh).
+on:
+  push:
+    branches: ["**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Abhängigkeiten
+        run: pip install cryptography==50.0.1 http_ece py-vapid
+      - name: Skripte prüfen
+        run: |
+          bash -n deploy/update.sh deploy/install.sh
+          shellcheck deploy/update.sh deploy/install.sh
+      - name: Tests
+        run: |
+          python tests/test_auth.py
+          python tests/test_sync.py
+          python tests/test_people.py
+          python tests/test_push.py
+          node tests/test_merge.js
+          python tests/test_deploy.py
+
+  image:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Version aus dem Seitenkopf lesen
+        id: ver
+        run: |
+          v=$(grep -o '<small[^>]*>v[0-9]*</small>' static/index.html | grep -o 'v[0-9]*' | head -1)
+          test -n "$v"
+          echo "v=$v" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: |
+            ghcr.io/xstoff0711/family-dashboard:latest
+            ghcr.io/xstoff0711/family-dashboard:${{ steps.ver.outputs.v }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.ver.outputs.v }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

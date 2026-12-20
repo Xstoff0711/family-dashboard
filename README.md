@@ -229,3 +229,33 @@ Web-Apps nicht.
 **Quelle:** Per Link importierte Rezepte speichern den Link (`src`). Liste und Rezeptansicht zeigen
 dafür einen Knopf ↗ (öffnet das Original in neuem Tab) und „Quelle: <Seite>“. Im Bearbeiten-Dialog
 lässt sich der Link auch nachtragen oder ändern.
+
+## Automatisch aktualisieren (v25)
+
+Ablauf: Du mergst auf `main` → GitHub führt die Tests aus → bei grün wird ein Docker-Image gebaut und
+in die GitHub-Registry (`ghcr.io/xstoff0711/family-dashboard`) gelegt → der Homeserver holt es sich selbst
+(alle 5 Minuten schaut `deploy/update.sh` nach, das ist eine winzige Abfrage; nur bei einem neuen Image passiert etwas).
+Feature-Branches werden getestet, aber nie ausgeliefert.
+
+Beim Einspielen: Sicherung von `./data` nach `./backups/` (die letzten 7 bleiben) → neues Image starten →
+Healthcheck → bei Fehler zurück auf die alte Version samt alter Daten. Ein gescheitertes Image wird nicht
+immer wieder probiert, erst ein neueres. Danach kommt eine Push-Nachricht an die Administratoren
+(„Update eingespielt“ bzw. „Update fehlgeschlagen“; abschaltbar mit `DEPLOY_NOTIFY=0`). Das Protokoll eines Fehlers
+liegt in `.deploy/failed.log`.
+
+Einmal einrichten (auf dem Server, im Projektordner):
+
+1. Diese Version (v25) wie gewohnt per Zip einspielen (`docker compose up -d --build`), damit die neue `docker-compose.yml` da ist.
+2. Auf GitHub: nach dem ersten erfolgreichen Lauf von **Actions → Tests und Image** unter dem Repo bei
+   **Packages → family-dashboard → Package settings → Change visibility** auf *Public* stellen
+   (neue Pakete sind zuerst privat; öffentlich, damit der Server ohne Anmeldung laden kann).
+3. `sudo bash deploy/install.sh` (richtet den systemd-Timer ein).
+4. Sofort prüfen: `sudo systemctl start familiendashboard-update.service`, Protokoll: `journalctl -u familiendashboard-update.service -n 50`.
+
+Hinweise:
+- Das Image enthält nur den öffentlichen Code. Daten, `.env` und der Push-Schlüssel bleiben im Ordner auf dem Server.
+- Das Image ist für `amd64` (normale PCs und Mini-PCs). Bei einem Raspberry Pi wäre `linux/arm64` nötig.
+- Änderungen an `docker-compose.yml` oder `.env` kommen nicht automatisch mit, nur der Code im Image. Die Datei weiterhin per Zip einspielen.
+- Kosten: keine, solange das Repository öffentlich ist (Actions und Registry sind dafür kostenlos).
+- Von Hand auf eine ältere Version: `DASHBOARD_IMAGE=ghcr.io/xstoff0711/family-dashboard:v24 docker compose up -d --no-build`
+  (danach `sudo systemctl stop familiendashboard-update.timer`, sonst wird wieder auf die neueste gewechselt).

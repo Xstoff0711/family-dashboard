@@ -1,6 +1,9 @@
 services:
   familiendashboard:
     build: .
+    # Lokal gebaut heißt das Image familiendashboard:local; das Update-Skript setzt DASHBOARD_IMAGE auf das
+    # fertige Image aus der GitHub-Registry (ghcr.io) und baut dann nichts mehr selbst.
+    image: ${DASHBOARD_IMAGE:-familiendashboard:local}
     container_name: familiendashboard
     restart: unless-stopped
     environment:
