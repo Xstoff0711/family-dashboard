@@ -37,6 +37,7 @@ jobs:
           python tests/test_sync.py
           python tests/test_people.py
           python tests/test_push.py
+          python tests/test_library.py
           node tests/test_merge.js
           python tests/test_deploy.py
 

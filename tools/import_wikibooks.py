@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+"""Liest das deutsche Wikibooks-Kochbuch (CC BY-SA) in eine Rezeptbibliothek ein.
+
+Läuft einmalig auf dem Homeserver (nicht im Container nötig), nur Python-Standardbibliothek:
+
+    python3 tools/import_wikibooks.py --out data/library/wikibooks.json
+
+Der Server liest die Datei beim nächsten Aufruf der Bibliothek automatisch neu ein.
+Zum Prüfen des Formats vorher:   python3 tools/import_wikibooks.py --probe 3
+Zum Testen ohne Netz:            python3 tools/import_wikibooks.py --from-dir <Ordner mit .wiki-Dateien>
+
+Höflichkeit: ein Abruf pro Sekunde, eigener User-Agent, 50 Seiten pro Anfrage.
+Lizenz der Inhalte: Creative Commons Namensnennung – Weitergabe unter gleichen Bedingungen
+(Autoren siehe Versionsgeschichte jeder Seite; der Link dorthin wird pro Rezept gespeichert).
+"""
+import argparse, html, json, re, sys, time, urllib.parse, urllib.request
+from pathlib import Path
+
+API = "https://de.wikibooks.org/w/api.php"
+WIKI = "https://de.wikibooks.org/wiki/"
+CATEGORY = "Kategorie:Kochbuch/_Alle_Rezepte"
+UA = "Familiendashboard-Import/1.0 (privat, einmaliger Abruf; Kontakt: siehe Repo)"
+LICENSE = "CC BY-SA (Wikibooks-Autoren, siehe Versionsgeschichte)"
+
+MAX_NAME, MAX_ING, MAX_STEPS = 120, 60, 40
+
+# Zutaten, die für Keto in der Regel nicht passen (grobe Schätzung, nur als Hinweis gedacht)
+CARB_WORDS = (
+    "mehl", "zucker", "kartoffel", "nudel", "spaghetti", "pasta", "makkaroni", "reis", "brot", "semmel",
+    "brötchen", "toast", "haferflocken", "honig", "sirup", "banane", "mais", "linsen", "kichererbsen",
+    "couscous", "grieß", "stärke", "speisestärke", "maisstärke", "puddingpulver", "tortilla", "teig",
+    "rosinen", "marmelade", "konfitüre", "gelee", "ahornsirup", "agavendicksaft", "cornflakes", "müsli",
+    "gnocchi", "knödel", "bulgur", "polenta", "hirse", "baguette", "plätzchen", "kekse", "zwieback",
+    "puderzucker", "vanillezucker", "kondensmilch", "datteln", "feigen", "ananas", "orangensaft", "apfelsaft",
+)
+BREAKFAST_CATS = ("frühstück", "müsli", "marmelade", "brotaufstrich")
+NON_MEAL_CATS = ("getränk", "likör", "tee", "cocktail", "bowle", "punsch", "grundrezept", "gewürzmischung")
+
+
+# ------------------------------------------------------------------ Text aufräumen
+def strip_comments(t):
+    t = re.sub(r"<!--.*?-->", "", t, flags=re.S)
+    t = re.sub(r"<ref[^>]*?/>|<ref[^>]*>.*?</ref>", "", t, flags=re.S)
+    t = re.sub(r"</?(nowiki|noinclude|includeonly|onlyinclude|center|small|big|div|span|font|u|s|sup|sub)[^>]*>", "", t, flags=re.I)
+    return t
+
+
+def strip_templates(t):
+    """Entfernt {{…}} (auch verschachtelt)."""
+    prev = None
+    while prev != t:
+        prev = t
+        t = re.sub(r"\{\{[^{}]*\}\}", "", t)
+    return t
+
+
+def clean_inline(s):
+    s = re.sub(r"\[\[(?:Datei|File|Bild|Image):[^\]]*\]\]", "", s, flags=re.I)
+    s = re.sub(r"\[\[Kategorie:[^\]]*\]\]", "", s, flags=re.I)
+    s = re.sub(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]", r"\1", s)        # [[a|b]] -> b, [[a]] -> a
+    s = re.sub(r"\[(?:https?:)?//\S+\s+([^\]]+)\]", r"\1", s)      # [url text] -> text
+    s = re.sub(r"\[(?:https?:)?//\S+\]", "", s)
+    s = re.sub(r"<br\s*/?>", " ", s, flags=re.I)
+    s = re.sub(r"<[^>]+>", "", s)
+    s = s.replace("'''", "").replace("''", "")
+    s = html.unescape(s).replace("\xa0", " ")
+    return re.sub(r"\s+", " ", s).strip(" -–:;")
+
+
+def param(wikitext, name):
+    m = re.search(r"\|\s*" + name + r"\s*=\s*([^|}\n]*)", wikitext, flags=re.I)
+    return clean_inline(m.group(1)) if m else ""
+
+
+# ------------------------------------------------------------------ Abschnitte
+HEAD = re.compile(r"^(={2,6})\s*(.*?)\s*\1\s*$")
+
+
+def split_sections(text):
+    """Liefert [(Ebene, Titel, [Zeilen])]; Text vor der ersten Überschrift hat Ebene 0."""
+    out, cur = [], [0, "", []]
+    for line in text.splitlines():
+        m = HEAD.match(line.strip())
+        if m:
+            out.append(tuple(cur))
+            cur = [len(m.group(1)), clean_inline(m.group(2)), []]
+        else:
+            cur[2].append(line)
+    out.append(tuple(cur))
+    return out
+
+
+def group_by_kind(sections):
+    """Fasst Unterabschnitte (===) unter ihrer Hauptüberschrift (==) zusammen und ordnet sie zu."""
+    ing, steps, rest = [], [], []
+    mode, base = None, 0
+    for level, title, lines in sections:
+        low = title.lower()
+        if level and re.search(r"zutat", low):
+            mode, base = "ing", level
+        elif level and re.search(r"zubereit|anleitung|herstell|durchführ|ablauf|so geht", low):
+            mode, base = "steps", level
+        elif level and mode and level <= base:
+            mode = None
+        target = {"ing": ing, "steps": steps}.get(mode, rest)
+        if level and mode and level > base:
+            # Unterüberschrift (z. B. „Teig“, „Füllung“): bei Zutaten als Gruppe merken, nicht als Zutat
+            target.append("@@GRUPPE " + title)
+        target.extend(lines)
+    return ing, steps, rest
+
+
+# ------------------------------------------------------------------ Zutaten
+def table_rows(lines):
+    """Zutaten in Wikitabellen: Zeilen zu 'Menge Zutat' zusammenfügen."""
+    rows, cur = [], []
+
+    def flush():
+        nonlocal cur
+        attr = re.compile(r"^\s*(?:style|class|align|valign|width|colspan|rowspan|bgcolor)\b[^|\[]*\|(?!\|)\s*", re.I)
+        cells = [clean_inline(attr.sub("", c)) for c in cur]
+        cells = [c for c in cells if c]
+        if cells:
+            rows.append(" ".join(cells))
+        cur = []
+
+    for raw in lines:
+        s = raw.strip()
+        if s.startswith("{|") or s.startswith("|}"):
+            flush(); continue
+        if s.startswith("|-"):
+            flush(); continue
+        if s.startswith("!"):
+            cur = []; continue                      # Kopfzeile
+        if s.startswith("|"):
+            body = s[1:]
+            if "||" in body:
+                cur.extend(body.split("||"))
+            else:
+                cur.append(body)
+            continue
+        # Fortsetzungszeile einer Zelle
+        if cur and s:
+            cur[-1] += " " + s
+    flush()
+    return rows
+
+
+def parse_ingredients(lines):
+    items, tbl, in_tbl = [], [], False
+    for raw in lines:
+        s = raw.strip()
+        if s.startswith("@@GRUPPE"):
+            continue
+        if s.startswith("{|"):
+            in_tbl = True
+        if in_tbl:
+            tbl.append(raw)
+            if s.startswith("|}"):
+                in_tbl = False
+                items.extend(table_rows(tbl)); tbl = []
+            continue
+        if re.match(r"^[*:#;]+\s*", s):
+            t = clean_inline(strip_templates(re.sub(r"^[*:#;]+\s*", "", s)))
+            if t:
+                items.append(t)
+    if tbl:
+        items.extend(table_rows(tbl))
+    # Zeilen, die nur eine Zwischenüberschrift sind (endet auf ':' und keine Menge), nicht als Zutat führen
+    out = []
+    for i in items:
+        if i.lower() in ("zutaten", "menge zutat", "menge zutaten", "für den teig", "für die füllung"):
+            continue
+        out.append(i[:160])
+    return out
+
+
+# ------------------------------------------------------------------ Zubereitung
+def parse_steps(lines):
+    numbered, plain = [], []
+    for raw in lines:
+        s = raw.strip()
+        if not s or s.startswith("@@GRUPPE"):
+            continue
+        if s.startswith(("{|", "|", "!", "{{", "__")) or re.match(r"^\[\[Kategorie", s, flags=re.I):
+            continue
+        if s.startswith("#"):
+            t = clean_inline(strip_templates(re.sub(r"^[#*:]+\s*", "", s)))
+            if t:
+                numbered.append(t)
+        elif s.startswith(("*", ":")):
+            t = clean_inline(strip_templates(re.sub(r"^[*:]+\s*", "", s)))
+            if t:
+                plain.append(t)
+        else:
+            t = clean_inline(strip_templates(s))
+            if t:
+                plain.append(t)
+    return numbered or plain
+
+
+# ------------------------------------------------------------------ Einschätzung
+def estimate_keto(ing):
+    text = " ".join(ing).lower()
+    return not any(w in text for w in CARB_WORDS)
+
+
+def categories(wikitext):
+    cats = []
+    for m in re.finditer(r"\[\[Kategorie:([^\]|]+)", wikitext, flags=re.I):
+        c = clean_inline(m.group(1)).replace("Kochbuch/ ", "").replace("Kochbuch/", "").strip()
+        if c and c.lower() not in ("rezepte", "alle rezepte") and c not in cats:
+            cats.append(c)
+    return cats
+
+
+def parse_recipe(title, wikitext):
+    """Wikitext einer Rezeptseite -> Rezept-Dict oder None (keine brauchbaren Zutaten)."""
+    raw = strip_comments(wikitext or "")
+    sections = split_sections(raw)
+    ing_lines, step_lines, rest = group_by_kind(sections)
+    ing = parse_ingredients(strip_templates_keep_tables(ing_lines))
+    steps = parse_steps(strip_templates_keep_tables(step_lines))
+    if not ing:
+        return None
+    name = clean_inline(re.sub(r"^Kochbuch/\s*", "", title))
+    cats = categories(raw)
+    lowcats = " ".join(cats).lower()
+    veg = param(raw, "Vegetarisch").lower()
+    meal = "breakfast" if any(w in lowcats for w in BREAKFAST_CATS) else "main"
+    return {
+        "name": name[:MAX_NAME],
+        "ing": ing[:MAX_ING],
+        "steps": [s[:600] for s in steps[:MAX_STEPS]],
+        "cats": cats[:6],
+        "veg": veg.startswith("ja"),
+        "portions": param(raw, "Portionen")[:40],
+        "time": param(raw, "Zubereitungszeit")[:40],
+        "level": param(raw, "Schwierigkeitsgrad")[:30],
+        "keto": estimate_keto(ing),
+        "meal": meal,
+        "nonmeal": any(w in lowcats for w in NON_MEAL_CATS),
+    }
+
+
+def strip_templates_keep_tables(lines):
+    """Vorlagen {{…}} entfernen, aber Tabellenzeilen ('{|', '|}') nicht anfassen."""
+    out = []
+    for l in lines:
+        if l.lstrip().startswith(("{|", "|}", "|", "!")):
+            out.append(l)
+        else:
+            out.append(strip_templates(l))
+    return out
+
+
+# ------------------------------------------------------------------ Abruf
+def api_get(params, retries=3):
+    url = API + "?" + urllib.parse.urlencode(params)
+    last = None
+    for i in range(retries):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except Exception as e:  # Netz/JSON
+            last = e
+            time.sleep(2 * (i + 1))
+    raise SystemExit(f"Abruf fehlgeschlagen: {last!r}")
+
+
+def list_titles(delay):
+    titles, cont = [], {}
+    while True:
+        d = api_get({"action": "query", "list": "categorymembers", "cmtitle": CATEGORY.replace("_", " "),
+                     "cmlimit": "500", "cmnamespace": "0", "format": "json", "formatversion": "2", **cont})
+        titles += [m["title"] for m in d["query"]["categorymembers"]]
+        if "continue" not in d:
+            return titles
+        cont = d["continue"]
+        time.sleep(delay)
+
+
+def fetch_pages(titles, delay):
+    for i in range(0, len(titles), 50):
+        chunk = titles[i:i + 50]
+        d = api_get({"action": "query", "prop": "revisions", "rvprop": "content", "rvslots": "main",
+                     "titles": "|".join(chunk), "format": "json", "formatversion": "2"})
+        for p in d["query"]["pages"]:
+            revs = p.get("revisions") or []
+            if revs:
+                yield p["pageid"], p["title"], revs[0]["slots"]["main"]["content"]
+        time.sleep(delay)
+
+
+def page_url(title):
+    return WIKI + urllib.parse.quote(title.replace(" ", "_"), safe="/_:()")
+
+
+def build_library(pages):
+    items, skipped = [], []
+    for pid, title, text in pages:
+        rec = parse_recipe(title, text)
+        if not rec:
+            skipped.append(title)
+            continue
+        rec["id"] = f"wb{pid}"
+        rec["src"] = page_url(title)
+        rec["history"] = page_url(title) + "?action=history"
+        items.append(rec)
+    items.sort(key=lambda r: r["name"].lower())
+    return items, skipped
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--out", default="data/library/wikibooks.json")
+    ap.add_argument("--probe", type=int, default=0, help="nur N Rezepte laden und Rohtext + Ergebnis zeigen")
+    ap.add_argument("--from-dir", help="statt Abruf: Ordner mit <Titel>.wiki-Dateien lesen (Test)")
+    ap.add_argument("--delay", type=float, default=1.0)
+    a = ap.parse_args()
+
+    if a.from_dir:
+        pages = [(i + 1, p.stem.replace("__", "/ "), p.read_text(encoding="utf-8")) for i, p in enumerate(sorted(Path(a.from_dir).glob("*.wiki")))]
+    else:
+        titles = list_titles(a.delay)
+        print(f"{len(titles)} Seiten in der Kategorie", file=sys.stderr)
+        if a.probe:
+            titles = titles[:a.probe]
+        pages = list(fetch_pages(titles, a.delay))
+
+    if a.probe:
+        for pid, title, text in pages:
+            print("=" * 70, f"\n{title}  (id {pid})\n" + "-" * 70)
+            print(text[:2500])
+            print("-" * 70, "\nERGEBNIS:")
+            print(json.dumps(parse_recipe(title, text), ensure_ascii=False, indent=1))
+        return
+
+    items, skipped = build_library(pages)
+    n = len(items)
+    no_steps = sum(1 for r in items if not r["steps"])
+    out = Path(a.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(".tmp")
+    tmp.write_text(json.dumps({
+        "source": "Wikibooks Kochbuch (de.wikibooks.org)", "license": LICENSE,
+        "fetched": time.strftime("%Y-%m-%d"), "count": n, "items": items,
+    }, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(out)
+    print(f"{n} Rezepte gespeichert in {out}  (ohne Zubereitung: {no_steps}; übersprungen ohne Zutaten: {len(skipped)})")
+    if skipped:
+        print("Übersprungen (Auszug):", ", ".join(skipped[:10]))
+    if n < 50:
+        print("WARNUNG: auffällig wenige Rezepte. Mit --probe 3 das Format prüfen.", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

@@ -138,7 +138,7 @@ label.fl,div.fl{display:block;font-size:13px;color:var(--mut);margin-top:10px}
 </style>
 </head>
 <body>
-<header><h1>🏡 <span id="fam">Familie</span> <small style="font-size:11px;font-weight:400;color:var(--mut)">v26</small></h1><span id="sync"></span><button id="me" data-a="tab" data-t="profile" aria-label="Profil" hidden></button></header>
+<header><h1>🏡 <span id="fam">Familie</span> <small style="font-size:11px;font-weight:400;color:var(--mut)">v27</small></h1><span id="sync"></span><button id="me" data-a="tab" data-t="profile" aria-label="Profil" hidden></button></header>
 <main id="view"></main>
 <nav><div class="in" id="nav"></div></nav>
 <div id="modal"></div>
@@ -1123,7 +1123,7 @@ function recipeRows(){
 function viewRecipes(){
   const f = ui.rf;
   const chips = RF.map(([k, l]) => `<button class="${f.flags.includes(k) ? 'on' : ''}" data-a="rfFlag" data-k="${k}">${l}</button>`).join('');
-  return `<div class="bar"><button class="btn" data-a="tab" data-t="week">‹ Woche</button><span class="sp"></span><button class="btn" data-a="linkImp">🔗 Link</button><button class="btn pri" data-a="editRecipe" data-id="">＋ Neu</button></div>
+  return `<div class="bar"><button class="btn" data-a="tab" data-t="week">‹ Woche</button><span class="sp"></span><button class="btn" data-a="libOpen">📚 Bibliothek</button><button class="btn" data-a="linkImp">🔗 Link</button><button class="btn pri" data-a="editRecipe" data-id="">＋ Neu</button></div>
     <input type="text" id="rfq" placeholder="Rezept suchen …" value="${esc(f.q)}" data-in="rfq" autocomplete="off">
     <input type="text" id="rfi" placeholder="Zutat(en), z. B. Hack, Zucchini" value="${esc(f.ing)}" data-in="rfi" autocomplete="off">
     <div class="chips"><button class="${f.all ? 'on' : ''}" data-a="rfAll">${f.all ? 'Alle Zutaten nötig' : 'Eine der Zutaten genügt'}</button></div>
@@ -1325,6 +1325,37 @@ function pickList(){
     return `<div class="pick pickrow"><button class="pickmain" data-a="pickRecipe" data-id="${r.id}"><b>${esc(r.name)}</b><div>${r.keto?'<span class="chip">🥑 keto</span>':''}${r.kid?'<span class="chip">👶 kindgerecht</span>':''}${bad?'<span class="chip warn">nicht keto</span>':''}</div></button><button class="icon peek" data-a="peekRecipe" data-id="${r.id}" aria-label="Rezept ansehen" title="Rezept ansehen">📖</button></div>`;
   }).join('') || '<div class="muted">Kein Rezept gefunden.</div>';
 }
+/* ---------- Rezeptbibliothek (Wikibooks-Kochbuch, per tools/import_wikibooks.py auf dem Server) ---------- */
+let libTimer = null;
+const libHave = src => !!src && S.recipes.some(r => r.src === src);
+function libList(){
+  const m = ui.modal;
+  if (!m || m.type !== 'lib') return '';
+  if (m.err) return `<div class="muted">${esc(m.err)}</div>`;
+  if (!m.loaded) return '<div class="muted">Lade …</div>';
+  if (!m.available) return '<div class="muted">Die Bibliothek ist noch nicht eingerichtet. Auf dem Server einmal <code>python3 tools/import_wikibooks.py</code> ausführen (siehe README).</div>';
+  const rows = m.items.map(x => `<div class="pick pickrow"><button class="pickmain" data-a="libPick" data-id="${esc(x.id)}"><b>${esc(x.name)}</b>${libHave(x.src) ? ' <span class="chip">✓ schon da</span>' : ''}<div>${x.keto ? '<span class="chip">🥑 evtl. keto</span>' : ''}${x.veg ? '<span class="chip">🌱 vegetarisch</span>' : ''}${(x.cats || []).map(c => `<span class="chip">${esc(c)}</span>`).join('')}${x.steps ? '' : '<span class="chip warn">ohne Zubereitung</span>'}</div></button></div>`).join('');
+  const more = m.items.length < m.total ? `<button class="btn" data-a="libMore" style="width:100%">Mehr anzeigen (${m.total - m.items.length})</button>` : '';
+  return `<div class="muted small">${m.total} Rezepte</div>${rows || '<div class="muted">Nichts gefunden.</div>'}${more}`;
+}
+async function libLoad(reset){
+  const m = ui.modal; if (!m || m.type !== 'lib') return;
+  const first = !m.loaded, seq = m.seq = (m.seq || 0) + 1, off = reset ? 0 : m.items.length;
+  const p = new URLSearchParams({q:m.q, cat:m.cat, offset:off, limit:30}); if (m.keto) p.set('keto', '1'); if (m.veg) p.set('veg', '1');
+  try {
+    const r = await fetch('api/library?' + p);
+    const d = await r.json();
+    if (ui.modal !== m || m.seq !== seq) return;
+    if (!r.ok) throw new Error(r.status);
+    Object.assign(m, {available:d.available, total:d.total, cats:d.cats, license:d.license, loaded:true, err:''});
+    m.items = reset ? d.items : m.items.concat(d.items);
+  } catch (e) {
+    if (ui.modal !== m || m.seq !== seq) return;
+    m.err = 'Die Bibliothek konnte nicht geladen werden.';
+  }
+  const el = document.getElementById('ll');
+  if (first || !el) render(); else el.innerHTML = libList();
+}
 function modalHTML(){
   const m = ui.modal;
   if (!m) return '';
@@ -1355,7 +1386,7 @@ function modalHTML(){
       <textarea id="rs" rows="8">${esc((r.steps||[]).join('\n'))}</textarea>
       <div class="muted small">Link zum Original (optional)</div>
       <input type="text" id="rsrc" inputmode="url" placeholder="https://…" value="${esc(r.src || '')}" autocomplete="off">
-      ${m.source==='link'?'<div class="muted small">🔗 Vom Link gelesen. Bitte Mengen prüfen und Keto/Kind-Haken setzen, dann speichern.</div>':''}
+      ${m.source==='link'?'<div class="muted small">🔗 Vom Link gelesen. Bitte Mengen prüfen und Keto/Kind-Haken setzen, dann speichern.</div>':''}${m.source==='lib'?'<div class="muted small">📚 Aus dem Wikibooks-Kochbuch (frei, CC BY-SA). Der Keto-Haken ist nur geschätzt – bitte prüfen, dazu Mengen und Kind-Haken, dann speichern.</div>':''}
       <div class="bar">${r.id?'<button class="btn del" data-a="delRecipe">Löschen</button>':''}<span class="sp"></span><button class="btn" data-a="close">Abbrechen</button><button class="btn pri" data-a="saveRecipe">Speichern</button></div>`);
   }
   if (m.type === 'view') {
@@ -1386,6 +1417,14 @@ function modalHTML(){
       <select id="gx">${[0,1,2,3,4].map(i=>`<option value="${i}" ${i===2?'selected':''}>${i}</option>`).join('')}</select>` : '<p class="muted small">Ernährung (z. B. keto) stellst du im Profil pro Person ein.</p>'}
       <div class="bar"><span class="sp"></span><button class="btn" data-a="close">Abbrechen</button><button class="btn pri" data-a="doGen">Vorschlagen</button></div>`);
   }
+  if (m.type === 'lib') return sheet(`<h3>📚 Rezeptbibliothek</h3>
+      <p class="muted small">Freie Rezepte aus dem deutschen Wikibooks-Kochbuch. Antippen, prüfen, speichern – dann gehört das Rezept zu euren Rezepten.</p>
+      <input type="text" id="libq" placeholder="Rezept oder Zutat suchen …" value="${esc(m.q)}" data-in="libq" autocomplete="off">
+      <select data-in="libcat" aria-label="Art"><option value="">Alle Arten</option>${(m.cats || []).map(c => `<option value="${esc(c)}"${m.cat === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
+      <div class="chips"><button class="${m.keto ? 'on' : ''}" data-a="libKeto">🥑 evtl. keto</button><button class="${m.veg ? 'on' : ''}" data-a="libVeg">🌱 vegetarisch</button></div>
+      <div id="ll">${libList()}</div>
+      ${m.license ? `<div class="muted small" style="margin-top:8px">Quelle: Wikibooks, Lizenz ${esc(m.license)}.</div>` : ''}
+      <div class="bar"><span class="sp"></span><button class="btn" data-a="close">Schließen</button></div>`);
   if (m.type === 'urlimp') return sheet(`<h3>🔗 Rezept von Link</h3>
       <p class="muted small">Link zu einem Rezept einfügen (z. B. von Chefkoch oder einem Blog). Zutaten und Zubereitung werden übernommen, du prüfst sie vor dem Speichern.</p>
       <input type="text" id="urlin" inputmode="url" placeholder="https://…" value="${esc(m.url||'')}" autocomplete="off">
@@ -1697,6 +1736,22 @@ const ACT = {
     const m = ui.modal; if (!m || !m.plan) return;
     delete (S.meta.checks || {})[checkKey(m.id, m.plan)]; save('meta'); render();
   },
+  libOpen: () => { ui.modal = {type:'lib', q:'', cat:'', keto:false, veg:false, items:[], total:0, cats:[], loaded:false}; render(); libLoad(true); },
+  libMore: () => libLoad(false),
+  libKeto: () => { ui.modal.keto = !ui.modal.keto; render(); libLoad(true); },
+  libVeg: () => { ui.modal.veg = !ui.modal.veg; render(); libLoad(true); },
+  libPick: async ds => {
+    const m = ui.modal; if (!m || m.type !== 'lib') return;
+    const sh = document.querySelector('.sheet'); m.scroll = sh ? sh.scrollTop : 0;
+    try {
+      const r = await fetch('api/library/' + encodeURIComponent(ds.id));
+      if (!r.ok) throw new Error(r.status);
+      const x = await r.json();
+      ui.modal = {type:'recipe', source:'lib', back:m, r:{id:'', name:x.name, keto:!!x.keto, kid:false, tm:false, meal:x.meal || 'main', ing:x.ing || [], steps:x.steps || [], src:x.src || ''}}; render();
+    } catch (e) {
+      ui.modal = {type:'msg', title:'Rezept nicht geladen', text:'Das Rezept konnte nicht geladen werden.', back:m}; render();
+    }
+  },
   linkImp: () => { ui.modal = {type:'urlimp'}; render(); focusIn('urlin'); },
   doLinkImp: async () => {
     const url = val('urlin').trim();
@@ -1995,11 +2050,13 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   if (e.target.dataset && e.target.dataset.in === 'evcat') { ui.evCat = e.target.value; render(); }
+  if (e.target.dataset && e.target.dataset.in === 'libcat' && ui.modal && ui.modal.type === 'lib') { ui.modal.cat = e.target.value; libLoad(true); }
 });
 document.addEventListener('input', e => {
   const t = e.target.dataset && e.target.dataset.in;
   if (t === 'evq') { ui.evQ = e.target.value; const m = eventList().match(/<div id="evl"[^>]*>([\s\S]*)<\/div>$/); document.getElementById('evl').innerHTML = m ? m[1] : ''; return; }
   if (t === 'rfq' || t === 'rfi') { ui.rf[t === 'rfq' ? 'q' : 'ing'] = e.target.value; document.getElementById('rl').innerHTML = recipeRows(); return; }
+  if (t === 'libq') { const m = ui.modal; if (!m || m.type !== 'lib') return; m.q = e.target.value; clearTimeout(libTimer); libTimer = setTimeout(() => libLoad(true), 300); return; }
   if (t === 'pickq') { ui.modal.q = e.target.value; document.getElementById('pl').innerHTML = pickList(); }
 });
 document.addEventListener('keydown', e => {

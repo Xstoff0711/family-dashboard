@@ -49,6 +49,60 @@ FAILS = {}  # IP -> Zeitstempel fehlgeschlagener Anmeldeversuche
 FAILS_LOCK = threading.Lock()
 FAIL_LIMIT, FAIL_WINDOW = 10, 600
 
+# --- Rezeptbibliothek (Wikibooks-Kochbuch, per tools/import_wikibooks.py erzeugt) ---
+LIBRARY_PATH = Path(os.environ.get("LIBRARY_PATH", str(Path(DB_PATH).parent / "library" / "wikibooks.json")))
+_LIB = {"mtime": None, "data": None, "idx": {}, "cats": []}
+LIB_ID_RE = re.compile(r"^wb[0-9]{1,12}$")
+
+
+def library():
+    """Lädt die Bibliotheksdatei (nur neu, wenn sie sich geändert hat). Fehlt sie: leere Bibliothek."""
+    try:
+        mt = LIBRARY_PATH.stat().st_mtime_ns
+    except OSError:
+        _LIB.update(mtime=None, data=None, idx={}, cats=[])
+        return None
+    if mt != _LIB["mtime"]:
+        try:
+            data = json.loads(LIBRARY_PATH.read_text(encoding="utf-8"))
+            items = [x for x in data.get("items", []) if isinstance(x, dict) and LIB_ID_RE.match(str(x.get("id", ""))) and x.get("ing")]
+            counts = {}
+            for x in items:
+                x["_s"] = (x.get("name", "") + " " + " ".join(x.get("ing", []))).lower()
+                for c in x.get("cats", []):
+                    counts[c] = counts.get(c, 0) + 1
+            data["items"] = items
+            _LIB.update(mtime=mt, data=data, idx={x["id"]: x for x in items},
+                        cats=[c for c, _ in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))][:40])
+        except (OSError, ValueError):
+            print("Bibliothek unlesbar:", LIBRARY_PATH, flush=True)
+            _LIB.update(mtime=None, data=None, idx={}, cats=[])
+            return None
+    return _LIB["data"]
+
+
+def library_query(qs):
+    data = library()
+    if not data:
+        return {"available": False, "total": 0, "offset": 0, "items": [], "cats": [], "license": ""}
+    q = (qs.get("q", [""])[0] or "").lower().strip()[:80]
+    terms = [t for t in re.split(r"[,;\s]+", q) if t]
+    cat = (qs.get("cat", [""])[0] or "")[:60]
+    keto, veg = qs.get("keto", [""])[0] == "1", qs.get("veg", [""])[0] == "1"
+    try:
+        off = max(0, int(qs.get("offset", ["0"])[0]))
+        lim = min(60, max(1, int(qs.get("limit", ["30"])[0])))
+    except ValueError:
+        off, lim = 0, 30
+    hits = [x for x in data["items"]
+            if all(t in x["_s"] for t in terms) and (not cat or cat in x.get("cats", []))
+            and (not keto or x.get("keto")) and (not veg or x.get("veg"))]
+    hits.sort(key=lambda x: x.get("name", "").lower())
+    slim = [{"id": x["id"], "name": x["name"], "veg": bool(x.get("veg")), "keto": bool(x.get("keto")),
+             "cats": x.get("cats", [])[:2], "time": x.get("time", ""), "steps": bool(x.get("steps")), "src": x.get("src", "")} for x in hits[off:off + lim]]
+    return {"available": True, "total": len(hits), "offset": off, "items": slim, "cats": _LIB["cats"],
+            "license": data.get("license", ""), "source": data.get("source", "")}
+
 # --- Event-Abfrage (krefeld.de) ---
 TZ_NAME = os.environ.get("TZ", "Europe/Berlin")
 EVENTS_AUTO = os.environ.get("EVENTS_AUTO", "1") != "0"
@@ -695,6 +749,16 @@ class Handler(BaseHTTPRequestHandler):
                 devices = push.device_count(c, user["id"])
             return self._json(200, {"available": push.enabled(), "key": push.public_key(), "prefs": prefs,
                                     "labels": {k: v[0] for k, v in push.EVENTS.items()}, "devices": devices})
+        if path == "/api/library":
+            qs = urllib.parse.parse_qs(urlparse(self.path).query)
+            return self._json(200, library_query(qs))
+        m = re.fullmatch(r"/api/library/([A-Za-z0-9_.%-]{1,30})", path)
+        if m:
+            library()
+            x = _LIB["idx"].get(m.group(1)) if LIB_ID_RE.match(m.group(1)) else None
+            if not x:
+                return self._json(404, {"error": "not found"})
+            return self._json(200, {k: v for k, v in x.items() if k != "_s"})
         return self._json(404, {"error": "not found"})
 
     def _static(self, path):

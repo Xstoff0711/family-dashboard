@@ -230,6 +230,23 @@ Web-Apps nicht.
 dafür einen Knopf ↗ (öffnet das Original in neuem Tab) und „Quelle: <Seite>“. Im Bearbeiten-Dialog
 lässt sich der Link auch nachtragen oder ändern.
 
+## Rezeptbibliothek (v27)
+
+Im Rezepte-Tab öffnet „📚 Bibliothek“ eine durchsuchbare Sammlung freier Rezepte aus dem **deutschen Wikibooks-Kochbuch** (Lizenz CC BY-SA, ca. 600 Rezepte). Antippen öffnet den gewohnten Rezept-Dialog (Zutaten, Zubereitung, Link zum Original), du prüfst und speicherst. Die Bibliothek selbst bleibt getrennt von euren Rezepten.
+
+Einmalig auf dem Homeserver einlesen (im Ordner `~/familiendashboard`, nur Python nötig, kein Container-Neustart):
+
+```
+python3 tools/import_wikibooks.py --out data/library/wikibooks.json
+```
+
+- Der Server liest die Datei beim nächsten Öffnen automatisch neu. Ohne Datei zeigt die Bibliothek einen Hinweis.
+- Vorher das Format prüfen: `python3 tools/import_wikibooks.py --probe 3` zeigt den Rohtext von drei Rezepten und was daraus gelesen wurde.
+- Das Skript ruft die Wikibooks-Schnittstelle höflich ab (1 Anfrage pro Sekunde, 50 Seiten je Anfrage) und meldet am Ende, wie viele Rezepte ohne Zubereitung sind.
+- **Keto** ist nur geschätzt (Zutaten mit Mehl, Zucker, Kartoffeln, Nudeln, Reis usw. gelten als „nicht keto“) und wird im Dialog nur vorbelegt. **Kindgerecht** wird nie vorbelegt.
+- Namensnennung: Jedes übernommene Rezept speichert den Wikibooks-Link (`src`); dort steht in der Versionsgeschichte, wer es geschrieben hat. Eigene Änderungen an übernommenen Rezepten bleiben euer Privatgebrauch; wer Rezepte weitergibt, muss Quelle und Lizenz mitgeben.
+- Pfad änderbar mit `LIBRARY_PATH`. Test: `tests/test_library.py`, `tests/e2e_library.js`.
+
 ## Automatisch aktualisieren (v25)
 
 Ablauf: Du mergst auf `main` → GitHub führt die Tests aus → bei grün wird ein Docker-Image gebaut und
