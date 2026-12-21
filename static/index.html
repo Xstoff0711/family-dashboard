@@ -138,7 +138,7 @@ label.fl,div.fl{display:block;font-size:13px;color:var(--mut);margin-top:10px}
 </style>
 </head>
 <body>
-<header><h1>🏡 <span id="fam">Familie</span> <small style="font-size:11px;font-weight:400;color:var(--mut)">v28</small></h1><span id="sync"></span><button id="me" data-a="tab" data-t="profile" aria-label="Profil" hidden></button></header>
+<header><h1>🏡 <span id="fam">Familie</span> <small style="font-size:11px;font-weight:400;color:var(--mut)">v29</small></h1><span id="sync"></span><button id="me" data-a="tab" data-t="profile" aria-label="Profil" hidden></button></header>
 <main id="view"></main>
 <nav><div class="in" id="nav"></div></nav>
 <div id="modal"></div>
@@ -1335,7 +1335,7 @@ function libList(){
   if (m.err) return `<div class="muted">${esc(m.err)}</div>`;
   if (!m.loaded) return '<div class="muted">Lade …</div>';
   if (!m.available) return '<div class="muted">Die Bibliothek ist noch nicht eingerichtet. Auf dem Server einmal <code>python3 tools/import_wikibooks.py</code> ausführen (siehe README).</div>';
-  const rows = m.items.map(x => `<div class="pick pickrow"><button class="pickmain" data-a="libPick" data-id="${esc(x.id)}"><b>${esc(x.name)}</b>${libHave(x.src) ? ' <span class="chip">✓ schon da</span>' : ''}<div>${x.keto ? '<span class="chip">🥑 evtl. keto</span>' : ''}${x.veg ? '<span class="chip">🌱 vegetarisch</span>' : ''}${(x.cats || []).map(c => `<span class="chip">${esc(c)}</span>`).join('')}${x.steps ? '' : '<span class="chip warn">ohne Zubereitung</span>'}</div></button></div>`).join('');
+  const rows = m.items.map(x => `<div class="pick pickrow"><button class="pickmain" data-a="libPick" data-id="${esc(x.id)}" style="display:flex;gap:10px;align-items:center">${x.img ? `<img class="thumb" loading="lazy" alt="" src="api/library/${esc(x.id)}/image">` : '<div class="thumb ph">🍽️</div>'}<div style="min-width:0"><b>${esc(x.name)}</b>${libHave(x.src) ? ' <span class="chip">✓ schon da</span>' : ''}<div>${x.keto ? '<span class="chip">🥑 evtl. keto</span>' : ''}${x.veg ? '<span class="chip">🌱 vegetarisch</span>' : ''}${(x.cats || []).map(c => `<span class="chip">${esc(c)}</span>`).join('')}${x.steps ? '' : '<span class="chip warn">ohne Zubereitung</span>'}</div></div></button></div>`).join('');
   const more = m.items.length < m.total ? `<button class="btn" data-a="libMore" style="width:100%">Mehr anzeigen (${m.total - m.items.length})</button>` : '';
   return `<div class="muted small">${m.total} Rezepte</div>${rows || '<div class="muted">Nichts gefunden.</div>'}${more}`;
 }
@@ -1380,7 +1380,7 @@ function modalHTML(){
       <label class="chk"><input type="checkbox" id="rt" ${r.tm?'checked':''}> 🌀 Thermomix</label>
       <div class="muted small">Passt zu</div>
       <select id="rm">${[['main','Hauptgericht (Mittag/Abend)'],['breakfast','Frühstück'],['any','Beides']].map(([v,l])=>`<option value="${v}" ${(r.meal||'main')===v?'selected':''}>${l}</option>`).join('')}</select>
-      ${(()=>{ const u = m.photoData ? 'data:image/jpeg;base64,' + m.photoData : (m.photoRemove ? '' : photoSrc(r)); return (u?`<img class="hero" alt="" src="${esc(u)}">`:'') + `<div class="bar"><button class="btn" data-a="pickPhoto">📷 Foto ${u?'ändern':'hinzufügen'}</button>${u?'<button class="btn del" data-a="rmPhoto">Foto entfernen</button>':''}</div>`; })()}
+      ${(()=>{ const u = m.photoData ? 'data:image/jpeg;base64,' + m.photoData : (m.photoRemove ? '' : photoSrc(r)); return (u?`<img class="hero" alt="" src="${esc(u)}">`:'') + (u && m.photoData && m.libPhoto && r.pby ? `<div class="muted small">Foto: ${esc(r.pby)}${safeUrl(r.purl) ? ` · <a class="link" style="color:var(--acc)" href="${esc(safeUrl(r.purl))}" target="_blank" rel="noopener noreferrer">Dateiseite</a>` : ''}</div>` : '') + `<div class="bar"><button class="btn" data-a="pickPhoto">📷 Foto ${u?'ändern':'hinzufügen'}</button>${u?'<button class="btn del" data-a="rmPhoto">Foto entfernen</button>':''}</div>`; })()}
       <div class="muted small">Zutaten, eine pro Zeile (z. B. „500 g Hackfleisch“, „2 Stück Zwiebel“)</div>
       <textarea id="ri" rows="8">${esc((r.ing||[]).join('\n'))}</textarea>
       <div class="muted small">Zubereitung, ein Schritt pro Zeile</div>
@@ -1397,7 +1397,7 @@ function modalHTML(){
     const steps = (r.steps || []);
     return sheet(`<div class="vhead"><h3>${esc(r.name)}</h3>${srcBtn(r)}</div>
       ${safeUrl(r.src) ? `<a class="srcline" href="${esc(safeUrl(r.src))}" target="_blank" rel="noopener noreferrer">Quelle: ${esc(srcHost(r.src))}</a>` : ''}
-      ${photoSrc(r)?`<img class="hero" alt="" src="${esc(photoSrc(r))}">`:''}
+      ${photoSrc(r)?`<img class="hero" alt="" src="${esc(photoSrc(r))}">`:''}${photoSrc(r) && r.pby ? `<div class="muted small" style="margin:-6px 0 6px">Foto: ${esc(r.pby)}${safeUrl(r.purl) ? ` · <a class="link" style="color:var(--acc)" href="${esc(safeUrl(r.purl))}" target="_blank" rel="noopener noreferrer">Dateiseite</a>` : ''}</div>` : ''}
       <div>${r.keto?'<span class="chip">🥑 keto</span>':''}${r.kid?'<span class="chip">👶 kindgerecht</span>':''}${r.tm?'<span class="chip">🌀 Thermomix</span>':''}</div>
       <h2 style="margin-top:14px">Zutaten</h2>${m.plan ? ingChecklist(r, m.plan) : `<ul class="ings">${r.ing.map(i=>`<li>${esc(i)}</li>`).join('')}</ul>`}
       <h2>Zubereitung</h2>${steps.length ? `<ol class="steps">${steps.map(t=>`<li>${esc(t)}</li>`).join('')}</ol>` : '<div class="muted">Noch keine Zubereitung hinterlegt.</div>'}
@@ -1750,7 +1750,20 @@ const ACT = {
       const r = await fetch('api/library/' + encodeURIComponent(ds.id));
       if (!r.ok) throw new Error(r.status);
       const x = await r.json();
-      ui.modal = {type:'recipe', source:'lib', back:m, r:{id:'', name:x.name, keto:!!x.keto, kid:false, tm:false, meal:x.meal || 'main', ing:x.ing || [], steps:x.steps || [], src:x.src || ''}}; render();
+      const rec = {id:'', name:x.name, keto:!!x.keto, kid:false, tm:false, meal:x.meal || 'main', ing:x.ing || [], steps:x.steps || [], src:x.src || ''};
+      let photoData = null;
+      if (x.img) {   // Foto aus der Bibliothek: wie ein eigenes Foto verkleinern und beim Speichern ins Rezept legen, mit Fotonachweis
+        try {
+          const ir = await fetch('api/library/' + encodeURIComponent(ds.id) + '/image');
+          if (ir.ok) {
+            photoData = await shrink(await ir.blob(), 1000, 0.82);
+            const by = x.imgby || {};
+            rec.pby = [by.author, by.license].filter(Boolean).join(' · ');
+            rec.purl = by.page || '';
+          }
+        } catch (e) { photoData = null; }
+      }
+      ui.modal = {type:'recipe', source:'lib', back:m, r:rec, photoData, libPhoto:!!photoData}; render();
     } catch (e) {
       ui.modal = {type:'msg', title:'Rezept nicht geladen', text:'Das Rezept konnte nicht geladen werden.', back:m}; render();
     }
@@ -1830,7 +1843,7 @@ const ACT = {
     if (m.photoData) {
       if (readOnly) local = 'data:image/jpeg;base64,' + m.photoData;
       else {
-        ui.modal = {type:'busy', text:'Speichere Foto …'}; render();
+        ui.modal = {type:'busy', text:'Speichere Foto …', back:m.back}; render();
         try {
           const bytes = Uint8Array.from(atob(m.photoData), c => c.charCodeAt(0));
           const resp = await fetch('api/photo/' + id, {method:'POST', headers:{'Content-Type':'image/jpeg'}, body:bytes});
@@ -1838,7 +1851,7 @@ const ACT = {
           photo = Date.now();
         } catch (e) {
           failed = true;
-          ui.modal = {type:'msg', title:'Foto nicht gespeichert', text:'Das Rezept wurde gespeichert, das Foto konnte aber nicht hochgeladen werden.'};
+          ui.modal = {type:'msg', title:'Foto nicht gespeichert', text:'Das Rezept wurde gespeichert, das Foto konnte aber nicht hochgeladen werden.', back:m.back};
         }
       }
     } else if (m.photoRemove) {
@@ -1846,14 +1859,16 @@ const ACT = {
       photo = undefined; local = null;
     }
     const upd = {...data}; if (photo) upd.photo = photo; if (local) upd.local = local;
+    const keepBy = r.pby && (m.photoData ? m.libPhoto : !m.photoRemove);   // Fotonachweis nur, solange es das Bibliotheksfoto ist
+    if (keepBy) { upd.pby = r.pby; if (r.purl) upd.purl = r.purl; }
     const rec = S.recipes.find(x => x.id === id);
-    if (rec) { Object.assign(rec, upd); if (!photo) delete rec.photo; if (!local) delete rec.local; }
+    if (rec) { Object.assign(rec, upd); if (!photo) delete rec.photo; if (!local) delete rec.local; if (!keepBy) { delete rec.pby; delete rec.purl; } }
     else S.recipes.push({id, ...upd});
     save('recipes');
     if (failed) render(); else close();
   },
   pickPhoto: () => { syncEditor(); document.getElementById('photof').click(); },
-  rmPhoto: () => { syncEditor(); ui.modal.photoData = null; ui.modal.photoRemove = true; render(); },
+  rmPhoto: () => { syncEditor(); ui.modal.photoData = null; ui.modal.photoRemove = true; ui.modal.libPhoto = false; render(); },
   gen: () => { ui.modal = {type:'gen'}; render(); },
   doGen: () => {
     const kp = PEOPLE().filter(p => p.diet === 'keto').map(p => p.id), np = PEOPLE().filter(p => p.diet !== 'keto').map(p => p.id);
@@ -2077,7 +2092,7 @@ async function shrink(file, max = 1600, q = 0.85){
 document.addEventListener('change', async e => {
   if (e.target.id === 'photof' && e.target.files[0]) {
     const f = e.target.files[0]; e.target.value = '';
-    try { syncEditor(); ui.modal.photoData = await shrink(f, 1000, 0.82); ui.modal.photoRemove = false; render(); }
+    try { syncEditor(); ui.modal.photoData = await shrink(f, 1000, 0.82); ui.modal.photoRemove = false; ui.modal.libPhoto = false; render(); }
     catch (err) { ui.modal = {type:'msg', title:'Foto nicht lesbar', text:'Dieses Bild konnte nicht verarbeitet werden.'}; render(); }
   }
 });

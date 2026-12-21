@@ -6,6 +6,10 @@ Läuft einmalig auf dem Homeserver (nicht im Container nötig), nur Python-Stand
     python3 tools/import_wikibooks.py --out data/library/wikibooks.json
 
 Der Server liest die Datei beim nächsten Aufruf der Bibliothek automatisch neu ein.
+Bilder: Pro Rezept wird das Hauptbild der Seite (falls vorhanden und frei lizenziert) mit Autor und Lizenz
+nach <out-Ordner>/images/ geladen. Nur Bilder nachladen (ohne die Rezepte neu zu lesen):
+                                 python3 tools/import_wikibooks.py --add-images
+Ohne Bilder:                     python3 tools/import_wikibooks.py --no-images
 Zum Prüfen des Formats vorher:   python3 tools/import_wikibooks.py --probe 3
 Zum Testen ohne Netz:            python3 tools/import_wikibooks.py --from-dir <Ordner mit .wiki-Dateien>
 
@@ -25,6 +29,8 @@ BATCH = 20
 LICENSE = "CC BY-SA (Wikibooks-Autoren, siehe Versionsgeschichte)"
 
 MAX_NAME, MAX_ING, MAX_STEPS = 120, 60, 40
+MAX_IMG_BYTES = 3 * 1024 * 1024
+IMG_EXT = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
 
 # Zutaten, die für Keto in der Regel nicht passen (grobe Schätzung, nur als Hinweis gedacht)
 CARB_WORDS = (
@@ -329,6 +335,103 @@ def fetch_pages(titles, delay, cache_path=None):
             yield cache[t][0], t, cache[t][1]
 
 
+def http_bytes(url, retries=6):
+    """Lädt eine Datei (Bild); bei 429/503 wird gewartet wie bei der API."""
+    last = None
+    for i in range(retries):
+        wait = 5 * 2 ** i
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                data = r.read(MAX_IMG_BYTES + 1)
+            return data if len(data) <= MAX_IMG_BYTES else None
+        except urllib.error.HTTPError as e:
+            last = e
+            if e.code in (429, 503):
+                ra = e.headers.get("Retry-After", "") if e.headers else ""
+                wait = max(wait, int(ra) + 1) if ra.isdigit() else wait
+                print(f"  Wikimedia bremst (HTTP {e.code}), warte {min(wait, 300)} s …", file=sys.stderr)
+            elif 400 <= e.code < 500:
+                return None
+            time.sleep(min(wait, 300))
+        except Exception as e:
+            last = e
+            time.sleep(min(wait, 60))
+    print(f"  Bild nicht ladbar: {last!r}", file=sys.stderr)
+    return None
+
+
+def looks_like(data, mime):
+    return (mime == "image/jpeg" and data[:3] == b"\xff\xd8\xff") or (mime == "image/png" and data[:8] == b"\x89PNG\r\n\x1a\n") \
+        or (mime == "image/webp" and data[:4] == b"RIFF" and data[8:12] == b"WEBP")
+
+
+def meta_text(ext, key, limit=140):
+    v = (ext.get(key) or {}).get("value", "")
+    return clean_inline(re.sub(r"<[^>]+>", " ", str(v)))[:limit]
+
+
+def title_of(item):
+    m = re.search(r"/wiki/(.+)$", item.get("src", ""))
+    return urllib.parse.unquote(m.group(1)).replace("_", " ") if m else ""
+
+
+def add_images(items, img_dir, delay):
+    """Ergänzt jedes Rezept mit Hauptbild um img (Dateiname) und imgby (Autor, Lizenz, Dateiseite)."""
+    img_dir.mkdir(parents=True, exist_ok=True)
+    titles = [title_of(x) for x in items]
+    byname, thumbs = {}, {}
+    for i in range(0, len(titles), BATCH):
+        chunk = [t for t in titles[i:i + BATCH] if t]
+        d = api_get({"action": "query", "prop": "pageimages", "piprop": "name|thumbnail", "pithumbsize": "800",
+                     "titles": "|".join(chunk), "format": "json", "formatversion": "2"})
+        for p in d.get("query", {}).get("pages", []):
+            if p.get("pageimage") and p.get("thumbnail", {}).get("source"):
+                thumbs[p["title"]] = (p["pageimage"], p["thumbnail"]["source"])
+        time.sleep(delay)
+    for x in items:
+        x.pop("img", None); x.pop("imgby", None)
+    files = sorted({f for f, _ in thumbs.values()})
+    info = {}
+    for i in range(0, len(files), BATCH):
+        chunk = files[i:i + BATCH]
+        d = api_get({"action": "query", "prop": "imageinfo", "iiprop": "url|mime|extmetadata",
+                     "iiextmetadatafilter": "Artist|LicenseShortName|LicenseUrl", "format": "json", "formatversion": "2",
+                     "titles": "|".join("File:" + f for f in chunk)})
+        for p in d.get("query", {}).get("pages", []):
+            ii = (p.get("imageinfo") or [None])[0]
+            if ii:
+                info[p["title"].split(":", 1)[-1].replace("_", " ")] = ii
+        time.sleep(delay)
+    got = skipped_license = failed = 0
+    for x, t in zip(items, titles):
+        if t not in thumbs:
+            continue
+        fname, url = thumbs[t]
+        ii = info.get(fname.replace("_", " "))
+        mime = (ii or {}).get("mime", "")
+        ext = (ii or {}).get("extmetadata", {})
+        lic = meta_text(ext, "LicenseShortName", 60)
+        if not ii or mime not in IMG_EXT or not lic:       # ohne erkennbare freie Lizenz kein Bild
+            skipped_license += 1
+            continue
+        path = img_dir / f"{x['id']}.{IMG_EXT[mime]}"
+        if not (path.exists() and path.stat().st_size > 0):
+            data = http_bytes(url)
+            if not data or not looks_like(data, mime):
+                failed += 1
+                continue
+            tmp = path.with_suffix(".tmp")
+            tmp.write_bytes(data)
+            tmp.replace(path)
+            time.sleep(delay)
+        x["img"] = path.name
+        x["imgby"] = {"author": meta_text(ext, "Artist") or "Wikibooks-Autoren", "license": lic,
+                      "license_url": meta_text(ext, "LicenseUrl", 200), "page": ii.get("descriptionurl", "")}
+        got += 1
+    return got, skipped_license, failed
+
+
 def page_url(title):
     return WIKI + urllib.parse.quote(title.replace(" ", "_"), safe="/_:()")
 
@@ -352,9 +455,19 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default="data/library/wikibooks.json")
     ap.add_argument("--probe", type=int, default=0, help="nur N Rezepte laden und Rohtext + Ergebnis zeigen")
+    ap.add_argument("--no-images", action="store_true", help="keine Bilder laden")
+    ap.add_argument("--add-images", action="store_true", help="nur Bilder zur vorhandenen Bibliotheksdatei laden")
     ap.add_argument("--from-dir", help="statt Abruf: Ordner mit <Titel>.wiki-Dateien lesen (Test)")
     ap.add_argument("--delay", type=float, default=2.0, help="Pause zwischen Anfragen in Sekunden")
     a = ap.parse_args()
+
+    if a.add_images:
+        out = Path(a.out)
+        data = json.loads(out.read_text(encoding="utf-8"))
+        got, skl, failed = add_images(data["items"], out.parent / "images", a.delay)
+        tmp = out.with_suffix(".tmp"); tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8"); tmp.replace(out)
+        print(f"{got} von {len(data['items'])} Rezepten haben jetzt ein Bild (ohne freie Lizenz übersprungen: {skl}, nicht ladbar: {failed})")
+        return
 
     if a.from_dir:
         pages = [(i + 1, p.stem.replace("__", "/ "), p.read_text(encoding="utf-8")) for i, p in enumerate(sorted(Path(a.from_dir).glob("*.wiki")))]
@@ -378,6 +491,10 @@ def main():
 
     items, skipped = build_library(pages)
     n = len(items)
+    img_info = ""
+    if not a.no_images and not a.from_dir:
+        got, skl, failed = add_images(items, Path(a.out).parent / "images", a.delay)
+        img_info = f"; mit Bild: {got} (ohne freie Lizenz übersprungen: {skl}, nicht ladbar: {failed})"
     no_steps = sum(1 for r in items if not r["steps"])
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -390,7 +507,7 @@ def main():
     cache_file = out.with_name(".wikibooks-zwischenspeicher.json")
     if cache_file.exists():
         cache_file.unlink()
-    print(f"{n} Rezepte gespeichert in {out}  (ohne Zubereitung: {no_steps}; übersprungen ohne Zutaten: {len(skipped)})")
+    print(f"{n} Rezepte gespeichert in {out}  (ohne Zubereitung: {no_steps}; übersprungen ohne Zutaten: {len(skipped)}{img_info})")
     if skipped:
         print("Übersprungen (Auszug):", ", ".join(skipped[:10]))
     if n < 50:

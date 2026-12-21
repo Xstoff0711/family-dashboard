@@ -245,6 +245,7 @@ python3 tools/import_wikibooks.py --out data/library/wikibooks.json
 - Das Skript ruft die Wikibooks-Schnittstelle höflich ab (1 Anfrage pro Sekunde, 50 Seiten je Anfrage) und meldet am Ende, wie viele Rezepte ohne Zubereitung sind.
 - **Keto** ist nur geschätzt (Zutaten mit Mehl, Zucker, Kartoffeln, Nudeln, Reis usw. gelten als „nicht keto“) und wird im Dialog nur vorbelegt. **Kindgerecht** wird nie vorbelegt.
 - Namensnennung: Jedes übernommene Rezept speichert den Wikibooks-Link (`src`); dort steht in der Versionsgeschichte, wer es geschrieben hat. Eigene Änderungen an übernommenen Rezepten bleiben euer Privatgebrauch; wer Rezepte weitergibt, muss Quelle und Lizenz mitgeben.
+- **Bilder (v29):** Der Import lädt pro Rezept das Hauptbild der Wikibooks-Seite nach `data/library/images/`, aber nur, wenn eine freie Lizenz erkennbar ist. Autor, Lizenz und Dateiseite werden mitgespeichert. Beim Übernehmen wird das Bild wie ein eigenes Foto verkleinert und im Rezept gespeichert; in der Rezeptansicht steht „Foto: Autor · Lizenz · Dateiseite“. Ersetzt oder entfernt ihr das Foto, verschwindet der Nachweis. Nur Bilder nachladen, ohne die Rezepte neu zu lesen: `python3 tools/import_wikibooks.py --add-images`. Ohne Bilder: `--no-images`.
 - Pfad änderbar mit `LIBRARY_PATH`. Test: `tests/test_library.py`, `tests/e2e_library.js`.
 
 ## Automatisch aktualisieren (v25)

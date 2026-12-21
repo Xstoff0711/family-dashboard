@@ -126,6 +126,54 @@ try:
 finally:
     iw.urllib.request.urlopen, iw.time.sleep = real_open, real_sleep
 
+# --- Bilder: Hauptbild mit Autor/Lizenz laden, ohne freie Lizenz überspringen
+import struct, zlib
+def tiny_png(color=(200, 40, 40), n=8):
+    raw = b"".join(b"\x00" + bytes(color) * n for _ in range(n))
+    def chunk(k, d): return struct.pack(">I", len(d)) + k + d + struct.pack(">I", zlib.crc32(k + d) & 0xffffffff)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", n, n, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+JPG = b"\xff\xd8\xff\xe0" + b"x" * 50
+def img_urlopen(req, timeout=0):
+    u = req.full_url
+    if u.startswith(iw.API):
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(u).query)
+        titles = q["titles"][0].split("|")
+        if q["prop"][0] == "pageimages":
+            pages = []
+            for tt in titles:
+                pg = {"title": tt}
+                if "Mousse" in tt: pg.update(pageimage="Mousse.jpg", thumbnail={"source": "https://upload.wikimedia.org/a.jpg"})
+                if "Kuchen" in tt: pg.update(pageimage="Kuchen.jpg", thumbnail={"source": "https://upload.wikimedia.org/b.jpg"})
+                pages.append(pg)
+            return FakeResp(json.dumps({"query": {"pages": pages}}).encode())
+        pages = []
+        for tt in titles:
+            if "Mousse" in tt:
+                pages.append({"title": tt, "imageinfo": [{"mime": "image/jpeg", "descriptionurl": "https://commons.wikimedia.org/wiki/File:Mousse.jpg",
+                              "extmetadata": {"Artist": {"value": '<a href="x">Max <b>Muster</b></a>'}, "LicenseShortName": {"value": "CC BY-SA 4.0"},
+                                              "LicenseUrl": {"value": "https://creativecommons.org/licenses/by-sa/4.0"}}}]})
+            else:   # Kuchen.jpg ohne Lizenzangabe
+                pages.append({"title": tt, "imageinfo": [{"mime": "image/jpeg", "descriptionurl": "x", "extmetadata": {}}]})
+        return FakeResp(json.dumps({"query": {"pages": pages}}).encode())
+    return FakeResp(JPG)
+items_img = [{"id": "wb1", "name": "Mousse au chocolat", "src": "https://de.wikibooks.org/wiki/Kochbuch/_Mousse_au_chocolat"},
+             {"id": "wb2", "name": "Apfelkuchen", "src": "https://de.wikibooks.org/wiki/Kochbuch/_Kuchen"},
+             {"id": "wb3", "name": "Ohne Bild", "src": "https://de.wikibooks.org/wiki/Kochbuch/_Suppe"}]
+real_open, real_sleep = iw.urllib.request.urlopen, iw.time.sleep
+iw.urllib.request.urlopen, iw.time.sleep = img_urlopen, lambda s: None
+try:
+    idir = Path(tempfile.mkdtemp()) / "images"
+    got, skl, failed = iw.add_images(items_img, idir, 0)
+finally:
+    iw.urllib.request.urlopen, iw.time.sleep = real_open, real_sleep
+ok("Bilder: 1 geladen, 1 ohne Lizenz übersprungen", (got, skl, failed) == (1, 1, 0), (got, skl, failed))
+ok("Bilder: Datei gespeichert", (idir / "wb1.jpg").read_bytes() == JPG and not (idir / "wb2.jpg").exists())
+ok("Bilder: Autor ohne HTML, Lizenz und Dateiseite", items_img[0].get("imgby") == {"author": "Max Muster", "license": "CC BY-SA 4.0",
+   "license_url": "https://creativecommons.org/licenses/by-sa/4.0", "page": "https://commons.wikimedia.org/wiki/File:Mousse.jpg"}, items_img[0].get("imgby"))
+ok("Bilder: Rezept ohne Bild/ohne Lizenz hat kein img", "img" not in items_img[1] and "img" not in items_img[2])
+ok("Bilder: Titel aus dem Wikibooks-Link", iw.title_of(items_img[0]) == "Kochbuch/ Mousse au chocolat", iw.title_of(items_img[0]))
+ok("Bilder: Magic-Bytes werden geprüft", iw.looks_like(JPG, "image/jpeg") and iw.looks_like(tiny_png(), "image/png") and not iw.looks_like(b"<html>", "image/jpeg"))
+
 # --- Server-Endpunkte
 PORT = 18192
 B = f"http://127.0.0.1:{PORT}/"
@@ -141,11 +189,16 @@ def client():
 # größere Testbibliothek (3 Rezepte)
 items = [
     {"id": "wb1", "name": "Apfelkuchen", "ing": ["3 Äpfel", "200 g Mehl"], "steps": ["Backen."], "cats": ["Kuchen"], "veg": True, "keto": False, "meal": "main", "nonmeal": False, "src": "https://de.wikibooks.org/wiki/Kochbuch/_Apfelkuchen", "history": "x"},
-    {"id": "wb2", "name": "Hack-Zucchini-Pfanne", "ing": ["500 g Hack", "2 Zucchini"], "steps": ["Braten."], "cats": ["Pfannengerichte"], "veg": False, "keto": True, "meal": "main", "nonmeal": False, "src": "https://de.wikibooks.org/wiki/Kochbuch/_Hack", "history": "x"},
+    {"id": "wb2", "name": "Hack-Zucchini-Pfanne", "ing": ["500 g Hack", "2 Zucchini"], "steps": ["Braten."], "cats": ["Pfannengerichte"], "veg": False, "keto": True, "meal": "main", "nonmeal": False, "src": "https://de.wikibooks.org/wiki/Kochbuch/_Hack", "history": "x",
+     "img": "wb2.png", "imgby": {"author": "Max Muster", "license": "CC BY-SA 4.0", "license_url": "", "page": "https://commons.wikimedia.org/wiki/File:X.png"}},
     {"id": "wb3", "name": "Glühwein", "ing": ["1 l Wein"], "steps": [], "cats": ["Getränke"], "veg": True, "keto": False, "meal": "main", "nonmeal": True, "src": "https://de.wikibooks.org/wiki/Kochbuch/_Gl", "history": "x"},
 ]
 dd = tempfile.mkdtemp()
 (Path(dd) / "library").mkdir()
+(Path(dd) / "library" / "images").mkdir()
+PNG = tiny_png()
+(Path(dd) / "library" / "images" / "wb2.png").write_bytes(PNG)
+(Path(dd) / "library" / "images" / "evil.png").write_bytes(PNG)
 (Path(dd) / "library" / "wikibooks.json").write_text(json.dumps({"source": "Wikibooks", "license": iw.LICENSE, "fetched": "2026-12-21", "count": 3, "items": items}), encoding="utf-8")
 srv = subprocess.Popen([sys.executable, "-u", str(ROOT / "server.py")], env=dict(os.environ, DB_PATH=f"{dd}/f.db", PORT=str(PORT), EVENTS_AUTO="0"),
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -176,6 +229,26 @@ try:
     ok("Seitenweise", len(r["items"]) == 1 and r["total"] == 3 and r["offset"] == 1, r)
     s, r = a("GET", "api/library/wb2")
     ok("Einzelnes Rezept mit Zutaten und Schritten", s == 200 and r["ing"] == ["500 g Hack", "2 Zucchini"] and r["steps"] == ["Braten."] and r["src"].startswith("https://de.wikibooks.org/"), r)
+    s, r = a("GET", "api/library?q=zucchini")
+    ok("Liste meldet, ob ein Bild da ist", r["items"][0]["img"] is True)
+    s, r = a("GET", "api/library?q=apfel")
+    ok("Liste: Rezept ohne Bild", r["items"][0]["img"] is False)
+    req = urllib.request.Request(B + "api/library/wb2/image")
+    try:
+        urllib.request.urlopen(req); noauth = 200
+    except urllib.error.HTTPError as e:
+        noauth = e.code
+    ok("Bild ohne Anmeldung nicht abrufbar", noauth == 401, noauth)
+    s, r = a("GET", "api/library/wb2")
+    ok("Detail enthält Fotonachweis", r["imgby"]["author"] == "Max Muster" and r["imgby"]["license"] == "CC BY-SA 4.0", r)
+    cj = http.cookiejar.CookieJar()
+    op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+    op.open(urllib.request.Request(B + "api/auth/login", method="POST", data=json.dumps({"email": "i@x.de", "password": "passwort-12345"}).encode(), headers={"Content-Type": "application/json"}))
+    with op.open(B + "api/library/wb2/image") as ir:
+        ok("Bild-Endpunkt liefert die Datei mit richtigem Typ", ir.status == 200 and ir.headers["Content-Type"] == "image/png" and ir.read() == PNG)
+    ok("Bild-Endpunkt: 404 für Rezept ohne Bild", a("GET", "api/library/wb1/image")[0] == 404)
+    ok("Bild-Endpunkt: 404 für unbekannte ID", a("GET", "api/library/wb999/image")[0] == 404)
+    ok("Bild-Endpunkt: ungültige ID abgelehnt", a("GET", "api/library/..%2F..%2Fevil/image")[0] == 404)
     s, r = a("GET", "api/library/..%2Fetc")
     ok("Ungültige ID abgelehnt", s in (400, 404), s)
     s, r = a("GET", "api/library/wb999")

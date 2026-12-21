@@ -53,6 +53,8 @@ FAIL_LIMIT, FAIL_WINDOW = 10, 600
 LIBRARY_PATH = Path(os.environ.get("LIBRARY_PATH", str(Path(DB_PATH).parent / "library" / "wikibooks.json")))
 _LIB = {"mtime": None, "data": None, "idx": {}, "cats": []}
 LIB_ID_RE = re.compile(r"^wb[0-9]{1,12}$")
+LIB_IMG_RE = re.compile(r"^wb[0-9]{1,12}\.(jpg|png|webp)$")
+LIB_IMG_TYPES = {"jpg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
 
 
 def library():
@@ -99,7 +101,7 @@ def library_query(qs):
             and (not keto or x.get("keto")) and (not veg or x.get("veg"))]
     hits.sort(key=lambda x: x.get("name", "").lower())
     slim = [{"id": x["id"], "name": x["name"], "veg": bool(x.get("veg")), "keto": bool(x.get("keto")),
-             "cats": x.get("cats", [])[:2], "time": x.get("time", ""), "steps": bool(x.get("steps")), "src": x.get("src", "")} for x in hits[off:off + lim]]
+             "cats": x.get("cats", [])[:2], "time": x.get("time", ""), "steps": bool(x.get("steps")), "src": x.get("src", ""), "img": bool(x.get("img"))} for x in hits[off:off + lim]]
     return {"available": True, "total": len(hits), "offset": off, "items": slim, "cats": _LIB["cats"],
             "license": data.get("license", ""), "source": data.get("source", "")}
 
@@ -752,6 +754,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/library":
             qs = urllib.parse.parse_qs(urlparse(self.path).query)
             return self._json(200, library_query(qs))
+        m = re.fullmatch(r"/api/library/(wb[0-9]{1,12})/image", path)
+        if m:
+            library()
+            x = _LIB["idx"].get(m.group(1))
+            name = str((x or {}).get("img", ""))
+            f = LIBRARY_PATH.parent / "images" / name if LIB_IMG_RE.match(name) else None
+            if not f or not f.is_file():
+                return self._json(404, {"error": "not found"})
+            return self._send(200, f.read_bytes(), LIB_IMG_TYPES[name.rsplit(".", 1)[1]], {"Cache-Control": "private, max-age=86400"})
         m = re.fullmatch(r"/api/library/([A-Za-z0-9_.%-]{1,30})", path)
         if m:
             library()

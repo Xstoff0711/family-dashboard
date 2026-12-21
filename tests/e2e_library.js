@@ -32,6 +32,8 @@ const ok = (n, c, x = '') => { console.log((c ? '  ok    ' : '  FEHLER ') + n + 
   ok('Bibliothek zeigt Rezepte und Anzahl', (await p.locator('#ll').innerText()).includes('3 Rezepte'));
   await p.screenshot({ path: `${OUT}/lib-1-liste.png` });
 
+  ok('Liste: Miniatur nur beim Rezept mit Bild', await p.locator('#ll img.thumb').count() === 1);
+  ok('Liste: Miniatur wird wirklich geladen', await p.evaluate(() => { const i = document.querySelector('#ll img.thumb'); return i && i.complete && i.naturalWidth > 0; }) || await p.waitForFunction(() => { const i = document.querySelector('#ll img.thumb'); return i && i.complete && i.naturalWidth > 0; }).then(() => true));
   // Suche (entprellt)
   await p.fill('#libq', 'zucchini');
   await p.waitForFunction(() => document.querySelectorAll('#ll .pickrow').length === 1);
@@ -52,6 +54,8 @@ const ok = (n, c, x = '') => { console.log((c ? '  ok    ' : '  FEHLER ') + n + 
   await p.waitForFunction(() => document.querySelectorAll('#ll .pickrow').length === 1);
   await p.click('#ll .pickmain');
   await p.waitForSelector('#rn');
+  ok('Dialog: Bibliotheksfoto als Vorschau da', await p.locator('.sheet img.hero').count() === 1 && (await p.locator('.sheet img.hero').getAttribute('src')).startsWith('data:image/jpeg'));
+  ok('Dialog: Fotonachweis mit Autor, Lizenz und Dateiseite', (await p.locator('.sheet').innerText()).includes('Foto: Max Muster · CC BY-SA 4.0') && await p.locator('.sheet a:text-is("Dateiseite")').count() === 1);
   ok('Dialog: Name übernommen', (await p.inputValue('#rn')) === 'Hack-Zucchini-Pfanne');
   ok('Dialog: Keto-Haken vorbelegt (Schätzung)', await p.isChecked('#rk'));
   ok('Dialog: Kind-Haken nicht gesetzt', !(await p.isChecked('#rc')));
@@ -79,6 +83,13 @@ const ok = (n, c, x = '') => { console.log((c ? '  ok    ' : '  FEHLER ') + n + 
   ok('Nach Speichern: „✓ schon da“', (await p.locator('#ll').innerText()).includes('schon da'));
   await p.click('.sheet button:text-is("Schließen")');
   await p.waitForSelector('#rl');
+  await p.click('#rl .row:has(a.srcbtn[href*="wikibooks"]) .link');
+  await p.waitForSelector('.sheet img.hero');
+  ok('Rezeptansicht: Foto da (vom Server geladen)', await p.evaluate(() => new Promise(r => { const i = document.querySelector('.sheet img.hero'); const f = () => r(i.naturalWidth > 0); i.complete ? f() : i.addEventListener('load', f); })));
+  ok('Rezeptansicht: Fotonachweis sichtbar', (await p.locator('.sheet').innerText()).includes('Foto: Max Muster · CC BY-SA 4.0'));
+  await p.screenshot({ path: `${OUT}/lib-4-ansicht.png` });
+  await p.mouse.click(5, 5);
+  await p.waitForFunction(() => !document.querySelector('.sheet'));
   ok('Rezept ist jetzt in der Rezeptliste', await p.locator('#rl .row').count() === before + 1);
   await p.screenshot({ path: `${OUT}/lib-3-liste-danach.png` });
 
