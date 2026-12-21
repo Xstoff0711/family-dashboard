@@ -96,6 +96,36 @@ it = data["items"][0]
 ok("Datei: Quelle und Versionsgeschichte als Wikibooks-Link", it["src"].startswith("https://de.wikibooks.org/wiki/") and it["history"].endswith("?action=history"), it["src"])
 ok("Datei: Lizenzhinweis", "CC BY-SA" in data["license"], data["license"])
 
+# --- Abruf: HTTP 429 wird abgewartet, Zwischenspeicher macht weiter
+import io, urllib.error
+calls = {"n": 0, "urls": []}
+class FakeResp(io.BytesIO):
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+def fake_urlopen(req, timeout=0):
+    calls["n"] += 1; calls["urls"].append(req.full_url)
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(req.full_url).query)
+    if calls["n"] <= 2:
+        raise urllib.error.HTTPError(req.full_url, 429, "Too Many", {"Retry-After": "3"}, None)
+    titles = q["titles"][0].split("|")
+    pages = [{"pageid": 100 + i, "title": t, "revisions": [{"slots": {"main": {"content": "== Zutaten ==\n* 1 Ei"}}}]} for i, t in enumerate(titles)]
+    return FakeResp(json.dumps({"query": {"pages": pages}}).encode())
+import urllib.parse
+real_open, real_sleep, sleeps = iw.urllib.request.urlopen, iw.time.sleep, []
+iw.urllib.request.urlopen, iw.time.sleep = fake_urlopen, sleeps.append
+try:
+    cpath = Path(tempfile.mkdtemp()) / "c.json"
+    got = list(iw.fetch_pages([f"Kochbuch/ R{i}" for i in range(25)], 0, cpath))
+    ok("429: nach Wartezeit weitergemacht, alle 25 Seiten da", len(got) == 25 and calls["n"] == 4, (len(got), calls["n"]))
+    ok("429: wartet mindestens Retry-After+1", any(s >= 4 for s in sleeps), sleeps)
+    ok("Pakete à 20: 2 erfolgreiche Anfragen für 25 Seiten", calls["n"] - 2 == 2, calls["n"])
+    ok("User-Agent nennt das Projekt", "github.com/Xstoff0711" in iw.UA)
+    before = calls["n"]
+    got2 = list(iw.fetch_pages([f"Kochbuch/ R{i}" for i in range(25)], 0, cpath))
+    ok("Zwischenspeicher: zweiter Lauf ohne neue Anfragen", len(got2) == 25 and calls["n"] == before, calls["n"] - before)
+finally:
+    iw.urllib.request.urlopen, iw.time.sleep = real_open, real_sleep
+
 # --- Server-Endpunkte
 PORT = 18192
 B = f"http://127.0.0.1:{PORT}/"

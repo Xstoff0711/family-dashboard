@@ -9,17 +9,19 @@ Der Server liest die Datei beim nächsten Aufruf der Bibliothek automatisch neu 
 Zum Prüfen des Formats vorher:   python3 tools/import_wikibooks.py --probe 3
 Zum Testen ohne Netz:            python3 tools/import_wikibooks.py --from-dir <Ordner mit .wiki-Dateien>
 
-Höflichkeit: ein Abruf pro Sekunde, eigener User-Agent, 50 Seiten pro Anfrage.
+Höflichkeit: eine Anfrage alle 2 Sekunden, eigener User-Agent mit Projektlink, 20 Seiten pro Anfrage,
+bei HTTP 429 wird gewartet (Retry-After) und neu versucht; Abbruch ist harmlos, ein neuer Start macht weiter.
 Lizenz der Inhalte: Creative Commons Namensnennung – Weitergabe unter gleichen Bedingungen
 (Autoren siehe Versionsgeschichte jeder Seite; der Link dorthin wird pro Rezept gespeichert).
 """
-import argparse, html, json, re, sys, time, urllib.parse, urllib.request
+import argparse, html, json, re, sys, time, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
 
 API = "https://de.wikibooks.org/w/api.php"
 WIKI = "https://de.wikibooks.org/wiki/"
 CATEGORY = "Kategorie:Kochbuch/_Alle_Rezepte"
-UA = "Familiendashboard-Import/1.0 (privat, einmaliger Abruf; Kontakt: siehe Repo)"
+UA = "Familiendashboard-Import/1.1 (https://github.com/Xstoff0711/family-dashboard; privater, einmaliger Abruf)"
+BATCH = 20
 LICENSE = "CC BY-SA (Wikibooks-Autoren, siehe Versionsgeschichte)"
 
 MAX_NAME, MAX_ING, MAX_STEPS = 120, 60, 40
@@ -255,18 +257,34 @@ def strip_templates_keep_tables(lines):
 
 
 # ------------------------------------------------------------------ Abruf
-def api_get(params, retries=3):
-    url = API + "?" + urllib.parse.urlencode(params)
+def api_get(params, retries=8):
+    """Ruft die API ab; bei 429/503 wird so lange gewartet, wie der Server verlangt (sonst steigend)."""
+    url = API + "?" + urllib.parse.urlencode({**params, "maxlag": "5"})
     last = None
     for i in range(retries):
+        wait = 5 * 2 ** i
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": UA})
+            req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Encoding": "identity"})
             with urllib.request.urlopen(req, timeout=60) as r:
-                return json.loads(r.read().decode("utf-8"))
+                d = json.loads(r.read().decode("utf-8"))
+            if isinstance(d, dict) and d.get("error", {}).get("code") == "maxlag":   # Wikimedia ist ausgelastet
+                last = "maxlag"
+                time.sleep(wait)
+                continue
+            return d
+        except urllib.error.HTTPError as e:
+            last = e
+            if e.code in (429, 503):
+                ra = e.headers.get("Retry-After", "") if e.headers else ""
+                wait = max(wait, int(ra) + 1) if ra.isdigit() else wait
+                print(f"  Wikimedia bremst (HTTP {e.code}), warte {min(wait, 300)} s …", file=sys.stderr)
+            elif 400 <= e.code < 500:
+                break
+            time.sleep(min(wait, 300))
         except Exception as e:  # Netz/JSON
             last = e
-            time.sleep(2 * (i + 1))
-    raise SystemExit(f"Abruf fehlgeschlagen: {last!r}")
+            time.sleep(min(wait, 60))
+    raise SystemExit(f"Abruf fehlgeschlagen: {last!r}\nNochmal starten: bereits geladene Seiten sind gemerkt und werden nicht erneut abgerufen.")
 
 
 def list_titles(delay):
@@ -281,16 +299,34 @@ def list_titles(delay):
         time.sleep(delay)
 
 
-def fetch_pages(titles, delay):
-    for i in range(0, len(titles), 50):
-        chunk = titles[i:i + 50]
+def fetch_pages(titles, delay, cache_path=None):
+    """Liefert (pageid, Titel, Wikitext); geladene Seiten werden laufend in cache_path gemerkt (Wiederaufnahme)."""
+    cache = {}
+    if cache_path and Path(cache_path).exists():
+        try:
+            cache = json.loads(Path(cache_path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cache = {}
+    todo = [t for t in titles if t not in cache]
+    if cache:
+        print(f"  {len(titles) - len(todo)} Seiten aus dem Zwischenspeicher, {len(todo)} fehlen noch", file=sys.stderr)
+    for i in range(0, len(todo), BATCH):
+        chunk = todo[i:i + BATCH]
         d = api_get({"action": "query", "prop": "revisions", "rvprop": "content", "rvslots": "main",
                      "titles": "|".join(chunk), "format": "json", "formatversion": "2"})
         for p in d["query"]["pages"]:
             revs = p.get("revisions") or []
             if revs:
-                yield p["pageid"], p["title"], revs[0]["slots"]["main"]["content"]
+                cache[p["title"]] = [p["pageid"], revs[0]["slots"]["main"]["content"]]
+        if cache_path:
+            tmp = Path(str(cache_path) + ".tmp")
+            tmp.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(cache_path)
+        print(f"  {min(i + BATCH, len(todo))}/{len(todo)} geladen", file=sys.stderr)
         time.sleep(delay)
+    for t in titles:
+        if t in cache:
+            yield cache[t][0], t, cache[t][1]
 
 
 def page_url(title):
@@ -317,7 +353,7 @@ def main():
     ap.add_argument("--out", default="data/library/wikibooks.json")
     ap.add_argument("--probe", type=int, default=0, help="nur N Rezepte laden und Rohtext + Ergebnis zeigen")
     ap.add_argument("--from-dir", help="statt Abruf: Ordner mit <Titel>.wiki-Dateien lesen (Test)")
-    ap.add_argument("--delay", type=float, default=1.0)
+    ap.add_argument("--delay", type=float, default=2.0, help="Pause zwischen Anfragen in Sekunden")
     a = ap.parse_args()
 
     if a.from_dir:
@@ -327,7 +363,10 @@ def main():
         print(f"{len(titles)} Seiten in der Kategorie", file=sys.stderr)
         if a.probe:
             titles = titles[:a.probe]
-        pages = list(fetch_pages(titles, a.delay))
+        cache = None if a.probe else Path(a.out).with_name(".wikibooks-zwischenspeicher.json")
+        if cache:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+        pages = list(fetch_pages(titles, a.delay, cache))
 
     if a.probe:
         for pid, title, text in pages:
@@ -348,6 +387,9 @@ def main():
         "fetched": time.strftime("%Y-%m-%d"), "count": n, "items": items,
     }, ensure_ascii=False), encoding="utf-8")
     tmp.replace(out)
+    cache_file = out.with_name(".wikibooks-zwischenspeicher.json")
+    if cache_file.exists():
+        cache_file.unlink()
     print(f"{n} Rezepte gespeichert in {out}  (ohne Zubereitung: {no_steps}; übersprungen ohne Zutaten: {len(skipped)})")
     if skipped:
         print("Übersprungen (Auszug):", ", ".join(skipped[:10]))
