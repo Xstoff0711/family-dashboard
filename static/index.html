@@ -138,7 +138,7 @@ label.fl,div.fl{display:block;font-size:13px;color:var(--mut);margin-top:10px}
 </style>
 </head>
 <body>
-<header><h1>🏡 <span id="fam">Familie</span> <small style="font-size:11px;font-weight:400;color:var(--mut)">v27</small></h1><span id="sync"></span><button id="me" data-a="tab" data-t="profile" aria-label="Profil" hidden></button></header>
+<header><h1>🏡 <span id="fam">Familie</span> <small style="font-size:11px;font-weight:400;color:var(--mut)">v28</small></h1><span id="sync"></span><button id="me" data-a="tab" data-t="profile" aria-label="Profil" hidden></button></header>
 <main id="view"></main>
 <nav><div class="in" id="nav"></div></nav>
 <div id="modal"></div>
@@ -1002,7 +1002,8 @@ function syncEditor(){
   r.name = val('rn'); r.keto = chkd('rk'); r.kid = chkd('rc'); r.tm = chkd('rt'); r.meal = val('rm');
   r.ing = val('ri').split('\n').map(s => s.trim()).filter(Boolean);
   r.steps = val('rs').split('\n').map(s => s.trim()).filter(Boolean);
-  const src = val('rsrc').trim(); r.src = /^https?:\/\//i.test(src) ? src : '';
+  const si = document.getElementById('rsrc');   // nur im Änderungsmodus als Feld da, sonst bleibt die Quelle unverändert
+  if (si) { const src = si.value.trim(); r.src = /^https?:\/\//i.test(src) ? src : ''; }
 }
 
 /* Wochenvorschlag: wählt Rezepte mit überlappenden Zutaten, damit die Einkaufsliste kurz bleibt */
@@ -1384,8 +1385,9 @@ function modalHTML(){
       <textarea id="ri" rows="8">${esc((r.ing||[]).join('\n'))}</textarea>
       <div class="muted small">Zubereitung, ein Schritt pro Zeile</div>
       <textarea id="rs" rows="8">${esc((r.steps||[]).join('\n'))}</textarea>
-      <div class="muted small">Link zum Original (optional)</div>
-      <input type="text" id="rsrc" inputmode="url" placeholder="https://…" value="${esc(r.src || '')}" autocomplete="off">
+      ${safeUrl(r.src) && !m.srcEdit
+        ? `<div class="muted small">Quelle</div><div class="bar" style="align-items:center"><a class="srcline" style="margin:0;font-size:15px;color:var(--acc)" href="${esc(safeUrl(r.src))}" target="_blank" rel="noopener noreferrer">↗ ${esc(srcHost(r.src))} öffnen</a><span class="sp"></span><button class="btn" data-a="srcEdit">Ändern</button></div>`
+        : `<div class="muted small">Link zum Original (optional)</div><input type="text" id="rsrc" inputmode="url" placeholder="https://…" value="${esc(r.src || '')}" autocomplete="off">`}
       ${m.source==='link'?'<div class="muted small">🔗 Vom Link gelesen. Bitte Mengen prüfen und Keto/Kind-Haken setzen, dann speichern.</div>':''}${m.source==='lib'?'<div class="muted small">📚 Aus dem Wikibooks-Kochbuch (frei, CC BY-SA). Der Keto-Haken ist nur geschätzt – bitte prüfen, dazu Mengen und Kind-Haken, dann speichern.</div>':''}
       <div class="bar">${r.id?'<button class="btn del" data-a="delRecipe">Löschen</button>':''}<span class="sp"></span><button class="btn" data-a="close">Abbrechen</button><button class="btn pri" data-a="saveRecipe">Speichern</button></div>`);
   }
@@ -1736,6 +1738,7 @@ const ACT = {
     const m = ui.modal; if (!m || !m.plan) return;
     delete (S.meta.checks || {})[checkKey(m.id, m.plan)]; save('meta'); render();
   },
+  srcEdit: () => { syncEditor(); ui.modal.srcEdit = true; render(); focusIn('rsrc'); },
   libOpen: () => { ui.modal = {type:'lib', q:'', cat:'', keto:false, veg:false, items:[], total:0, cats:[], loaded:false}; render(); libLoad(true); },
   libMore: () => libLoad(false),
   libKeto: () => { ui.modal.keto = !ui.modal.keto; render(); libLoad(true); },

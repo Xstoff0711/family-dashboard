@@ -56,7 +56,13 @@ const ok = (n, c, x = '') => { console.log((c ? '  ok    ' : '  FEHLER ') + n + 
   ok('Dialog: Keto-Haken vorbelegt (Schätzung)', await p.isChecked('#rk'));
   ok('Dialog: Kind-Haken nicht gesetzt', !(await p.isChecked('#rc')));
   ok('Dialog: Zutaten und Zubereitung', (await p.inputValue('#ri')).includes('2 Zucchini') && (await p.inputValue('#rs')).includes('Braten.'));
-  ok('Dialog: Quelle ist der Wikibooks-Link', (await p.inputValue('#rsrc')).startsWith('https://de.wikibooks.org/wiki/'));
+  ok('Dialog: Quelle ist ein anklickbarer Link (kein Textfeld)', await p.locator('#rsrc').count() === 0 && (await p.locator('.sheet a.srcline').getAttribute('href')).startsWith('https://de.wikibooks.org/wiki/'));
+  ok('Dialog: Link öffnet in neuem Tab', (await p.locator('.sheet a.srcline').getAttribute('target')) === '_blank' && (await p.locator('.sheet a.srcline').innerText()).includes('de.wikibooks.org'));
+  await p.fill('#rn', 'Hack-Zucchini-Pfanne (meine)');
+  await p.click('.sheet button:text-is("Ändern")');
+  await p.waitForSelector('#rsrc');
+  ok('„Ändern“ zeigt das Textfeld mit dem Link, Eingaben bleiben', (await p.inputValue('#rsrc')).startsWith('https://de.wikibooks.org/wiki/') && (await p.inputValue('#rn')) === 'Hack-Zucchini-Pfanne (meine)');
+  await p.fill('#rn', 'Hack-Zucchini-Pfanne');
   ok('Dialog: Hinweis auf Wikibooks und Lizenz', (await p.locator('.sheet').innerText()).includes('CC BY-SA'));
   await p.screenshot({ path: `${OUT}/lib-2-dialog.png` });
 
