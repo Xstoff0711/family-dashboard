@@ -84,21 +84,40 @@ def library():
 
 
 def library_query(qs):
+    """Suche in der Bibliothek. q = Name, ing = Zutaten (all=1: alle nötig), have = schon übernommene Wikibooks-Seiten (ausblenden)."""
     data = library()
     if not data:
         return {"available": False, "total": 0, "offset": 0, "items": [], "cats": [], "license": ""}
-    q = (qs.get("q", [""])[0] or "").lower().strip()[:80]
-    terms = [t for t in re.split(r"[,;\s]+", q) if t]
-    cat = (qs.get("cat", [""])[0] or "")[:60]
-    keto, veg = qs.get("keto", [""])[0] == "1", qs.get("veg", [""])[0] == "1"
+    one = lambda k: (qs.get(k, [""])[0] or "")
+    split = lambda v: [t for t in re.split(r"[,;\s]+", v.lower().strip()[:120]) if t]
+    q_terms = split(one("q"))
+    ing_terms = [t.strip() for t in re.split(r"[,;\n]+", one("ing").lower()[:200]) if t.strip()]
+    need_all = one("all") == "1"
+    cat = one("cat")[:60]
+    keto, veg, nosteps = one("keto") == "1", one("veg") == "1", one("nosteps") == "1"
+    meal = one("meal") if one("meal") in ("bf", "main") else ""
+    have = {h for h in one("have")[:6000].split("|") if h}
     try:
-        off = max(0, int(qs.get("offset", ["0"])[0]))
-        lim = min(60, max(1, int(qs.get("limit", ["30"])[0])))
+        off = max(0, int(one("offset") or 0))
+        lim = min(60, max(1, int(one("limit") or 30)))
     except ValueError:
         off, lim = 0, 30
+
+    def ing_ok(x):
+        if not ing_terms:
+            return True
+        has = lambda t: any(t in l.lower() for l in x.get("ing", []))
+        return all(has(t) for t in ing_terms) if need_all else any(has(t) for t in ing_terms)
+
+    def page(x):
+        return x.get("src", "").split("/wiki/", 1)[-1]
+
     hits = [x for x in data["items"]
-            if all(t in x["_s"] for t in terms) and (not cat or cat in x.get("cats", []))
-            and (not keto or x.get("keto")) and (not veg or x.get("veg"))]
+            if all(t in x.get("name", "").lower() for t in q_terms) and ing_ok(x)
+            and (not cat or cat in x.get("cats", [])) and (cat or not x.get("nonmeal"))   # Getränke u. Ä. nur über „Art“
+            and (not keto or x.get("keto")) and (not veg or x.get("veg")) and (not nosteps or not x.get("steps"))
+            and (not meal or (x.get("meal") == "breakfast") == (meal == "bf"))
+            and page(x) not in have]
     hits.sort(key=lambda x: x.get("name", "").lower())
     slim = [{"id": x["id"], "name": x["name"], "veg": bool(x.get("veg")), "keto": bool(x.get("keto")),
              "cats": x.get("cats", [])[:2], "time": x.get("time", ""), "steps": bool(x.get("steps")), "src": x.get("src", ""), "img": bool(x.get("img"))} for x in hits[off:off + lim]]

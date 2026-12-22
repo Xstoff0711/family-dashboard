@@ -138,7 +138,7 @@ label.fl,div.fl{display:block;font-size:13px;color:var(--mut);margin-top:10px}
 </style>
 </head>
 <body>
-<header><h1>🏡 <span id="fam">Familie</span> <small style="font-size:11px;font-weight:400;color:var(--mut)">v29</small></h1><span id="sync"></span><button id="me" data-a="tab" data-t="profile" aria-label="Profil" hidden></button></header>
+<header><h1>🏡 <span id="fam">Familie</span> <small style="font-size:11px;font-weight:400;color:var(--mut)">v30</small></h1><span id="sync"></span><button id="me" data-a="tab" data-t="profile" aria-label="Profil" hidden></button></header>
 <main id="view"></main>
 <nav><div class="in" id="nav"></div></nav>
 <div id="modal"></div>
@@ -637,7 +637,7 @@ const KEYS = Object.keys(DEFAULTS);
 const ALL_KEYS = [...KEYS, 'meta'];
 let S = {};
 let readOnly = false;
-const ui = {cweek:iso(monday(new Date())), evCat:'', evRange:'month', cityOpen:false, evQ:'', rf:{q:'', ing:'', all:false, flags:[]}, outCat:'', outWe:false, tab:'today', week:iso(monday(new Date())), season:null, where:'all', modal:null, skip:0};
+const ui = {cweek:iso(monday(new Date())), evCat:'', evRange:'month', cityOpen:false, evQ:'', rf:{q:'', ing:'', all:false, flags:[], scope:'all', cat:'', veg:false}, lib:{items:[], total:0, cats:[], available:null, license:'', err:'', loading:false, seq:0, started:false}, outCat:'', outWe:false, tab:'today', week:iso(monday(new Date())), season:null, where:'all', modal:null, skip:0};
 const timers = {};
 
 function setSync(t){ $('#sync').textContent = t; }
@@ -1113,20 +1113,37 @@ const EXT_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 const srcHost = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
 const srcBtn = r => safeUrl(r.src) ? `<a class="srcbtn" href="${esc(safeUrl(r.src))}" target="_blank" rel="noopener noreferrer" title="Original-Rezept auf ${esc(srcHost(r.src))} öffnen" aria-label="Original-Rezept auf ${esc(srcHost(r.src))} öffnen">${EXT_ICON}</a>` : '';
 function recipeRows(){
-  const list = filteredRecipes();
-  const rows = list.map(r => `
+  const f = ui.rf, L = ui.lib, hasLib = L.available === true;
+  const own = f.scope === 'lib' ? [] : filteredRecipes();
+  const ownRows = own.map(r => `
     <div class="row">${thumb(r)}<div class="grow link" data-a="showRecipe" data-id="${r.id}" style="text-decoration:none"><b>${esc(r.name)}</b><div>${r.keto?'<span class="chip">🥑 keto</span>':''}${r.kid?'<span class="chip">👶 kindgerecht</span>':''}${r.tm?'<span class="chip">🌀 Thermomix</span>':''}${(r.steps||[]).length?'':'<span class="chip warn">ohne Zubereitung</span>'}</div></div>
     ${srcBtn(r)}<button class="btn" data-a="editRecipe" data-id="${r.id}">Bearbeiten</button></div>`).join('');
-  const active = ui.rf.q || ui.rf.ing || ui.rf.flags.length;
-  return `<div class="muted small" style="margin:4px 0">${list.length} von ${S.recipes.length} Rezepten${active ? ' <a class="link" data-a="rfReset">Filter zurücksetzen</a>' : ''}</div>
-    <div class="card">${rows || '<div class="empty">Keine passenden Rezepte.</div>'}</div>`;
+  const showLib = hasLib && libWanted();
+  const libRows = showLib ? L.items.map(x => `
+    <div class="row">${libThumb(x)}<div class="grow link" data-a="libShow" data-id="${esc(x.id)}" style="text-decoration:none"><b>${esc(x.name)}</b><div><span class="chip">📚 Bibliothek</span>${x.keto ? '<span class="chip">🥑 evtl. keto</span>' : ''}${x.veg ? '<span class="chip">🌱 vegetarisch</span>' : ''}${(x.cats || []).map(c => `<span class="chip">${esc(c)}</span>`).join('')}${x.steps ? '' : '<span class="chip warn">ohne Zubereitung</span>'}</div></div>
+    <button class="icon" data-a="libPick" data-id="${esc(x.id)}" aria-label="${esc(x.name)} in unsere Rezepte übernehmen" title="In unsere Rezepte übernehmen">＋</button></div>`).join('') : '';
+  const more = showLib && L.items.length < L.total ? `<button class="btn" data-a="libMore" style="width:100%;margin-top:8px">Mehr aus der Bibliothek (${L.total - L.items.length})</button>` : '';
+  const active = f.q || f.ing || f.flags.length || f.scope !== 'all' || f.cat || f.veg;
+  const count = !hasLib ? `${own.length} von ${S.recipes.length} Rezepten`
+    : f.scope === 'lib' ? `${showLib ? L.total : 0} Rezepte in der Bibliothek`
+    : `${own.length} von ${S.recipes.length} eigenen${showLib ? ` · ${L.total} aus der Bibliothek` : ''}`;
+  const note = hasLib && f.scope !== 'own' && !libWanted() ? '<div class="muted small" style="margin:4px 0">Bibliothek ausgeblendet: „Kindgerecht“, „Thermomix“ und „Frühstück + Hauptgericht“ gibt es nur bei euren Rezepten.</div>' : '';
+  const status = L.err ? `<div class="muted small" style="margin:4px 0">${esc(L.err)}</div>` : (hasLib && L.loading && !L.items.length ? '<div class="muted small" style="margin:4px 0">Lade Bibliothek …</div>' : '');
+  return `<div class="muted small" style="margin:4px 0">${count}${active ? ' · <a class="link" data-a="rfReset">Filter zurücksetzen</a>' : ''}</div>${note}${status}
+    <div class="card">${ownRows + libRows || '<div class="empty">Keine passenden Rezepte.</div>'}</div>${more}
+    ${showLib && L.license ? `<div class="muted small" style="margin-top:8px">Bibliothek: Wikibooks-Kochbuch, Lizenz ${esc(L.license)}.</div>` : ''}`;
 }
 function viewRecipes(){
-  const f = ui.rf;
-  const chips = RF.map(([k, l]) => `<button class="${f.flags.includes(k) ? 'on' : ''}" data-a="rfFlag" data-k="${k}">${l}</button>`).join('');
-  return `<div class="bar"><button class="btn" data-a="tab" data-t="week">‹ Woche</button><span class="sp"></span><button class="btn" data-a="libOpen">📚 Bibliothek</button><button class="btn" data-a="linkImp">🔗 Link</button><button class="btn pri" data-a="editRecipe" data-id="">＋ Neu</button></div>
+  const f = ui.rf, L = ui.lib;
+  if (!L.started) { L.started = true; setTimeout(() => libFetch(true), 0); }   // Bibliothek einmal beim ersten Öffnen laden
+  const chips = RF.map(([k, l]) => `<button class="${f.flags.includes(k) ? 'on' : ''}" data-a="rfFlag" data-k="${k}">${l}</button>`).join('')
+    + (f.scope === 'lib' ? `<button class="${f.veg ? 'on' : ''}" data-a="rfVeg">🌱 Vegetarisch</button>` : '');
+  const scope = L.available === true ? `<select data-in="rfscope" aria-label="Welche Rezepte">${[['all','Alle Rezepte'],['own','Nur unsere Rezepte'],['lib','Nur Bibliothek']].map(([v, l]) => `<option value="${v}"${f.scope === v ? ' selected' : ''}>${l}</option>`).join('')}</select>` : '';
+  const cat = L.available === true && f.scope === 'lib' ? `<select data-in="rfcat" aria-label="Art"><option value="">Alle Arten</option>${(L.cats || []).map(c => `<option value="${esc(c)}"${f.cat === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>` : '';
+  return `<div class="bar"><button class="btn" data-a="tab" data-t="week">‹ Woche</button><span class="sp"></span><button class="btn" data-a="linkImp">🔗 Link</button><button class="btn pri" data-a="editRecipe" data-id="">＋ Neu</button></div>
     <input type="text" id="rfq" placeholder="Rezept suchen …" value="${esc(f.q)}" data-in="rfq" autocomplete="off">
     <input type="text" id="rfi" placeholder="Zutat(en), z. B. Hack, Zucchini" value="${esc(f.ing)}" data-in="rfi" autocomplete="off">
+    ${scope}${cat}
     <div class="chips"><button class="${f.all ? 'on' : ''}" data-a="rfAll">${f.all ? 'Alle Zutaten nötig' : 'Eine der Zutaten genügt'}</button></div>
     <div class="chips">${chips}</div>
     <div id="rl">${recipeRows()}</div>`;
@@ -1326,37 +1343,45 @@ function pickList(){
     return `<div class="pick pickrow"><button class="pickmain" data-a="pickRecipe" data-id="${r.id}"><b>${esc(r.name)}</b><div>${r.keto?'<span class="chip">🥑 keto</span>':''}${r.kid?'<span class="chip">👶 kindgerecht</span>':''}${bad?'<span class="chip warn">nicht keto</span>':''}</div></button><button class="icon peek" data-a="peekRecipe" data-id="${r.id}" aria-label="Rezept ansehen" title="Rezept ansehen">📖</button></div>`;
   }).join('') || '<div class="muted">Kein Rezept gefunden.</div>';
 }
-/* ---------- Rezeptbibliothek (Wikibooks-Kochbuch, per tools/import_wikibooks.py auf dem Server) ---------- */
+/* ---------- Rezeptbibliothek (Wikibooks-Kochbuch, per tools/import_wikibooks.py auf dem Server) ----------
+   Die Rezepte-Seite zeigt EINE Liste: erst eure Rezepte, darunter die aus der Bibliothek (gleiche Suche und Filter). */
 let libTimer = null;
-const libHave = src => !!src && S.recipes.some(r => r.src === src);
-function libList(){
-  const m = ui.modal;
-  if (!m || m.type !== 'lib') return '';
-  if (m.err) return `<div class="muted">${esc(m.err)}</div>`;
-  if (!m.loaded) return '<div class="muted">Lade …</div>';
-  if (!m.available) return '<div class="muted">Die Bibliothek ist noch nicht eingerichtet. Auf dem Server einmal <code>python3 tools/import_wikibooks.py</code> ausführen (siehe README).</div>';
-  const rows = m.items.map(x => `<div class="pick pickrow"><button class="pickmain" data-a="libPick" data-id="${esc(x.id)}" style="display:flex;gap:10px;align-items:center">${x.img ? `<img class="thumb" loading="lazy" alt="" src="api/library/${esc(x.id)}/image">` : '<div class="thumb ph">🍽️</div>'}<div style="min-width:0"><b>${esc(x.name)}</b>${libHave(x.src) ? ' <span class="chip">✓ schon da</span>' : ''}<div>${x.keto ? '<span class="chip">🥑 evtl. keto</span>' : ''}${x.veg ? '<span class="chip">🌱 vegetarisch</span>' : ''}${(x.cats || []).map(c => `<span class="chip">${esc(c)}</span>`).join('')}${x.steps ? '' : '<span class="chip warn">ohne Zubereitung</span>'}</div></div></button></div>`).join('');
-  const more = m.items.length < m.total ? `<button class="btn" data-a="libMore" style="width:100%">Mehr anzeigen (${m.total - m.items.length})</button>` : '';
-  return `<div class="muted small">${m.total} Rezepte</div>${rows || '<div class="muted">Nichts gefunden.</div>'}${more}`;
+const libThumb = x => x.img ? `<img class="thumb" loading="lazy" alt="" src="api/library/${esc(x.id)}/image">` : '<div class="thumb ph">🍽️</div>';
+const libHave = () => S.recipes.map(r => String(r.src || '')).filter(u => u.includes('de.wikibooks.org/wiki/')).map(u => u.split('/wiki/')[1]);
+/* Bibliotheksteil zeigen? Nicht bei „Nur unsere“ und nicht bei Filtern, die es nur bei euren Rezepten gibt. */
+function libWanted(){
+  const f = ui.rf;
+  return f.scope !== 'own' && !f.flags.includes('kid') && !f.flags.includes('tm') && !(f.flags.includes('bf') && f.flags.includes('main'));
 }
-async function libLoad(reset){
-  const m = ui.modal; if (!m || m.type !== 'lib') return;
-  const first = !m.loaded, seq = m.seq = (m.seq || 0) + 1, off = reset ? 0 : m.items.length;
-  const p = new URLSearchParams({q:m.q, cat:m.cat, offset:off, limit:30}); if (m.keto) p.set('keto', '1'); if (m.veg) p.set('veg', '1');
+function libQuery(offset){
+  const f = ui.rf, p = new URLSearchParams({q:f.q.trim(), ing:f.ing, offset, limit:30, have:libHave().join('|').slice(0, 5500)});
+  if (f.all) p.set('all', '1'); if (f.cat) p.set('cat', f.cat); if (f.veg) p.set('veg', '1');
+  if (f.flags.includes('keto')) p.set('keto', '1'); if (f.flags.includes('nosteps')) p.set('nosteps', '1');
+  if (f.flags.includes('bf')) p.set('meal', 'bf'); else if (f.flags.includes('main')) p.set('meal', 'main');
+  return p;
+}
+async function libFetch(reset){
+  const L = ui.lib;
+  const seq = ++L.seq;
+  if (!libWanted()) { L.items = []; L.total = 0; L.loading = false; L.err = ''; libPaint(); return; }
+  const first = L.available === null;
+  L.loading = true;
   try {
-    const r = await fetch('api/library?' + p);
+    const r = await fetch('api/library?' + libQuery(reset ? 0 : L.items.length));
     const d = await r.json();
-    if (ui.modal !== m || m.seq !== seq) return;
+    if (seq !== L.seq) return;
     if (!r.ok) throw new Error(r.status);
-    Object.assign(m, {available:d.available, total:d.total, cats:d.cats, license:d.license, loaded:true, err:''});
-    m.items = reset ? d.items : m.items.concat(d.items);
+    Object.assign(L, {available:d.available, total:d.total, cats:d.cats, license:d.license, err:''});
+    L.items = reset ? d.items : L.items.concat(d.items);
   } catch (e) {
-    if (ui.modal !== m || m.seq !== seq) return;
-    m.err = 'Die Bibliothek konnte nicht geladen werden.';
+    if (seq !== L.seq) return;
+    L.err = 'Die Bibliothek konnte nicht geladen werden.';
   }
-  const el = document.getElementById('ll');
-  if (first || !el) render(); else el.innerHTML = libList();
+  L.loading = false;
+  if (first) render(); else libPaint();
 }
+function libPaint(){ const el = document.getElementById('rl'); if (el) el.innerHTML = recipeRows(); }
+const libSoon = () => { clearTimeout(libTimer); libTimer = setTimeout(() => libFetch(true), 300); };
 function modalHTML(){
   const m = ui.modal;
   if (!m) return '';
@@ -1419,14 +1444,16 @@ function modalHTML(){
       <select id="gx">${[0,1,2,3,4].map(i=>`<option value="${i}" ${i===2?'selected':''}>${i}</option>`).join('')}</select>` : '<p class="muted small">Ernährung (z. B. keto) stellst du im Profil pro Person ein.</p>'}
       <div class="bar"><span class="sp"></span><button class="btn" data-a="close">Abbrechen</button><button class="btn pri" data-a="doGen">Vorschlagen</button></div>`);
   }
-  if (m.type === 'lib') return sheet(`<h3>📚 Rezeptbibliothek</h3>
-      <p class="muted small">Freie Rezepte aus dem deutschen Wikibooks-Kochbuch. Antippen, prüfen, speichern – dann gehört das Rezept zu euren Rezepten.</p>
-      <input type="text" id="libq" placeholder="Rezept oder Zutat suchen …" value="${esc(m.q)}" data-in="libq" autocomplete="off">
-      <select data-in="libcat" aria-label="Art"><option value="">Alle Arten</option>${(m.cats || []).map(c => `<option value="${esc(c)}"${m.cat === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
-      <div class="chips"><button class="${m.keto ? 'on' : ''}" data-a="libKeto">🥑 evtl. keto</button><button class="${m.veg ? 'on' : ''}" data-a="libVeg">🌱 vegetarisch</button></div>
-      <div id="ll">${libList()}</div>
-      ${m.license ? `<div class="muted small" style="margin-top:8px">Quelle: Wikibooks, Lizenz ${esc(m.license)}.</div>` : ''}
-      <div class="bar"><span class="sp"></span><button class="btn" data-a="close">Schließen</button></div>`);
+  if (m.type === 'libview') {
+    const x = m.x, by = x.imgby || {}, steps = x.steps || [];
+    return sheet(`<div class="vhead"><h3>${esc(x.name)}</h3>${srcBtn(x)}</div>
+      ${safeUrl(x.src) ? `<a class="srcline" href="${esc(safeUrl(x.src))}" target="_blank" rel="noopener noreferrer">Quelle: ${esc(srcHost(x.src))} · CC BY-SA</a>` : ''}
+      ${x.img ? `<img class="hero" alt="" src="api/library/${esc(x.id)}/image">` : ''}${x.img && by.author ? `<div class="muted small" style="margin:-6px 0 6px">Foto: ${esc([by.author, by.license].filter(Boolean).join(' · '))}${safeUrl(by.page) ? ` · <a class="link" style="color:var(--acc)" href="${esc(safeUrl(by.page))}" target="_blank" rel="noopener noreferrer">Dateiseite</a>` : ''}</div>` : ''}
+      <div><span class="chip">📚 Bibliothek</span>${x.keto ? '<span class="chip">🥑 evtl. keto</span>' : ''}${x.veg ? '<span class="chip">🌱 vegetarisch</span>' : ''}${x.time ? `<span class="chip">⏱ ${esc(x.time)}</span>` : ''}${x.portions ? `<span class="chip">🍽 ${esc(x.portions)}</span>` : ''}</div>
+      <h2 style="margin-top:14px">Zutaten</h2><ul class="ings">${(x.ing || []).map(i => `<li>${esc(i)}</li>`).join('')}</ul>
+      <h2>Zubereitung</h2>${steps.length ? `<ol class="steps">${steps.map(t => `<li>${esc(t)}</li>`).join('')}</ol>` : '<div class="muted">Keine Zubereitung hinterlegt.</div>'}
+      <div class="bar"><button class="btn" data-a="close">Schließen</button><span class="sp"></span><button class="btn pri" data-a="libPick" data-id="${esc(x.id)}">＋ In unsere Rezepte</button></div>`);
+  }
   if (m.type === 'urlimp') return sheet(`<h3>🔗 Rezept von Link</h3>
       <p class="muted small">Link zu einem Rezept einfügen (z. B. von Chefkoch oder einem Blog). Zutaten und Zubereitung werden übernommen, du prüfst sie vor dem Speichern.</p>
       <input type="text" id="urlin" inputmode="url" placeholder="https://…" value="${esc(m.url||'')}" autocomplete="off">
@@ -1739,13 +1766,18 @@ const ACT = {
     delete (S.meta.checks || {})[checkKey(m.id, m.plan)]; save('meta'); render();
   },
   srcEdit: () => { syncEditor(); ui.modal.srcEdit = true; render(); focusIn('rsrc'); },
-  libOpen: () => { ui.modal = {type:'lib', q:'', cat:'', keto:false, veg:false, items:[], total:0, cats:[], loaded:false}; render(); libLoad(true); },
-  libMore: () => libLoad(false),
-  libKeto: () => { ui.modal.keto = !ui.modal.keto; render(); libLoad(true); },
-  libVeg: () => { ui.modal.veg = !ui.modal.veg; render(); libLoad(true); },
+  libShow: async ds => {
+    try {
+      const r = await fetch('api/library/' + encodeURIComponent(ds.id));
+      if (!r.ok) throw new Error(r.status);
+      ui.modal = {type:'libview', x: await r.json()}; render();
+    } catch (e) { ui.modal = {type:'msg', title:'Rezept nicht geladen', text:'Das Rezept konnte nicht geladen werden.'}; render(); }
+  },
+  libMore: () => libFetch(false),
+  rfScope: ds => { ui.rf.scope = ds.v; if (ds.v !== 'lib') { ui.rf.cat = ''; ui.rf.veg = false; } render(); libFetch(true); },
+  rfVeg: () => { ui.rf.veg = !ui.rf.veg; render(); libFetch(true); },
   libPick: async ds => {
-    const m = ui.modal; if (!m || m.type !== 'lib') return;
-    const sh = document.querySelector('.sheet'); m.scroll = sh ? sh.scrollTop : 0;
+    const m = ui.modal && ui.modal.type === 'libview' ? ui.modal : null;   // aus der Vorschau: Abbrechen führt dorthin zurück
     try {
       const r = await fetch('api/library/' + encodeURIComponent(ds.id));
       if (!r.ok) throw new Error(r.status);
@@ -1785,7 +1817,7 @@ const ACT = {
   close,
   wk: ds => { ui.week = iso(addDays(parseISO(ui.week), 7 * Number(ds.n))); render(); },
   skip: () => { ui.skip++; render(); },
-  rfFlag: ds => { const a = ui.rf.flags, i = a.indexOf(ds.k); i >= 0 ? a.splice(i, 1) : a.push(ds.k); render(); },
+  rfFlag: ds => { const a = ui.rf.flags, i = a.indexOf(ds.k); i >= 0 ? a.splice(i, 1) : a.push(ds.k); render(); libFetch(true); },
   evCat: ds => { ui.evCat = ds.c; render(); },
   evRange: ds => { ui.evRange = ds.c; render(); },
   cityToggle: () => { ui.cityOpen = !ui.cityOpen; render(); },
@@ -1793,8 +1825,8 @@ const ACT = {
   cityRadius: ds => { S.meta.cities = Object.keys(CITY_KM).filter(c => CITY_KM[c] <= +ds.r); save('meta'); render(); },
   cityAll: () => { S.meta.cities = Object.keys(CITY_KM); save('meta'); render(); },
   cityNone: () => { S.meta.cities = []; save('meta'); render(); },
-  rfAll: () => { ui.rf.all = !ui.rf.all; render(); },
-  rfReset: () => { ui.rf = {q:'', ing:'', all:false, flags:[]}; render(); },
+  rfAll: () => { ui.rf.all = !ui.rf.all; render(); libFetch(true); },
+  rfReset: () => { ui.rf = {q:'', ing:'', all:false, flags:[], scope:'all', cat:'', veg:false}; render(); libFetch(true); },
   outCat: ds => { ui.outCat = ds.c; render(); },
   outWe: () => { ui.outWe = !ui.outWe; render(); },
   datePin: ds => {
@@ -1838,6 +1870,7 @@ const ACT = {
     syncEditor();
     const m = ui.modal, r = m.r, name = r.name.trim(); if (!name) return;
     const id = r.id || uid();
+    if (m.source === 'lib') m.back = null;   // nach dem Speichern zurück zur Liste, nicht in die Vorschau
     const data = {name, keto:r.keto, kid:r.kid, tm:r.tm, meal:r.meal, ing:r.ing, steps:r.steps, src:r.src || ''};
     let photo = r.photo, local = r.local || null, failed = false;
     if (m.photoData) {
@@ -1865,6 +1898,7 @@ const ACT = {
     if (rec) { Object.assign(rec, upd); if (!photo) delete rec.photo; if (!local) delete rec.local; if (!keepBy) { delete rec.pby; delete rec.purl; } }
     else S.recipes.push({id, ...upd});
     save('recipes');
+    if (m.source === 'lib') libFetch(true);   // das übernommene Rezept verschwindet aus dem Bibliotheksteil
     if (failed) render(); else close();
   },
   pickPhoto: () => { syncEditor(); document.getElementById('photof').click(); },
@@ -2068,13 +2102,13 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   if (e.target.dataset && e.target.dataset.in === 'evcat') { ui.evCat = e.target.value; render(); }
-  if (e.target.dataset && e.target.dataset.in === 'libcat' && ui.modal && ui.modal.type === 'lib') { ui.modal.cat = e.target.value; libLoad(true); }
+  if (e.target.dataset && e.target.dataset.in === 'rfscope') { ACT.rfScope({v: e.target.value}); return; }
+  if (e.target.dataset && e.target.dataset.in === 'rfcat') { ui.rf.cat = e.target.value; libFetch(true); }
 });
 document.addEventListener('input', e => {
   const t = e.target.dataset && e.target.dataset.in;
   if (t === 'evq') { ui.evQ = e.target.value; const m = eventList().match(/<div id="evl"[^>]*>([\s\S]*)<\/div>$/); document.getElementById('evl').innerHTML = m ? m[1] : ''; return; }
-  if (t === 'rfq' || t === 'rfi') { ui.rf[t === 'rfq' ? 'q' : 'ing'] = e.target.value; document.getElementById('rl').innerHTML = recipeRows(); return; }
-  if (t === 'libq') { const m = ui.modal; if (!m || m.type !== 'lib') return; m.q = e.target.value; clearTimeout(libTimer); libTimer = setTimeout(() => libLoad(true), 300); return; }
+  if (t === 'rfq' || t === 'rfi') { ui.rf[t === 'rfq' ? 'q' : 'ing'] = e.target.value; document.getElementById('rl').innerHTML = recipeRows(); libSoon(); return; }
   if (t === 'pickq') { ui.modal.q = e.target.value; document.getElementById('pl').innerHTML = pickList(); }
 });
 document.addEventListener('keydown', e => {

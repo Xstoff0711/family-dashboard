@@ -232,7 +232,7 @@ lässt sich der Link auch nachtragen oder ändern.
 
 ## Rezeptbibliothek (v27)
 
-Im Rezepte-Tab öffnet „📚 Bibliothek“ eine durchsuchbare Sammlung freier Rezepte aus dem **deutschen Wikibooks-Kochbuch** (Lizenz CC BY-SA, ca. 600 Rezepte). Antippen öffnet den gewohnten Rezept-Dialog (Zutaten, Zubereitung, Link zum Original), du prüfst und speicherst. Die Bibliothek selbst bleibt getrennt von euren Rezepten.
+Die Rezepte-Seite zeigt **eine** Liste: zuerst eure Rezepte, darunter die freien Rezepte aus dem **deutschen Wikibooks-Kochbuch** (Lizenz CC BY-SA, ca. 600 Rezepte) mit Bild, Stichwort „📚 Bibliothek“ und einem ＋. Suche, Zutaten und Filter gelten für beides; ein Auswahlfeld stellt auf „Nur unsere Rezepte“ oder „Nur Bibliothek“ um (dann auch mit Art, z. B. Desserts, Getränke, und „Vegetarisch“). Antippen öffnet eine Vorschau mit Zutaten, Zubereitung und Foto; „＋ In unsere Rezepte“ öffnet den gewohnten Rezept-Dialog (prüfen, speichern). Übernommene Rezepte verschwinden aus dem Bibliotheksteil. „Kindgerecht“, „Thermomix“ und „Frühstück + Hauptgericht“ gibt es nur bei euren Rezepten und blenden die Bibliothek aus.
 
 Einmalig auf dem Homeserver einlesen (im Ordner `~/familiendashboard`, nur Python nötig, kein Container-Neustart):
 
