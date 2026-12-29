@@ -290,3 +290,9 @@ Rezeptbibliothek (`data/library`), Fotos (`data/photos`), Datenbank, Sicherungen
 Homeserver und sind per `.gitignore` ausgeschlossen. Bilder dürfen nur die drei App-Symbole sein. `tests/test_repo_clean.py`
 läuft in jedem GitHub-Lauf und schlägt fehl, sobald Bilder, JSON-Daten, Datenbanken, Schlüssel oder große Dateien
 verfolgt werden. Die Startrezepte im Code sind eigene Formulierungen.
+
+## App-Symbol (v32)
+Vier Kacheln (Haus, Teller, Häkchen, Baum) auf hellem Grund für Startbildschirm, Browser-Tab und Apple-Symbol
+(`static/icon-192.png`, `icon-512.png`, `apple-touch-icon.png`). Eigene Zeichnung aus einfachen Formen, kein fremdes Material.
+Die Kacheln liegen im Sicherheitsbereich (maskable): Android darf das Symbol rund oder abgerundet zuschneiden.
+Auf Handys, die das Symbol schon installiert haben, ändert es sich erst nach Entfernen und erneutem Hinzufügen.
