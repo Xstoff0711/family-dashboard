@@ -295,4 +295,4 @@ verfolgt werden. Die Startrezepte im Code sind eigene Formulierungen.
 Vier Kacheln (Haus, Teller, Häkchen, Baum) auf hellem Grund für Startbildschirm, Browser-Tab und Apple-Symbol
 (`static/icon-192.png`, `icon-512.png`, `apple-touch-icon.png`). Eigene Zeichnung aus einfachen Formen, kein fremdes Material.
 Die Kacheln liegen im Sicherheitsbereich (maskable): Android darf das Symbol rund oder abgerundet zuschneiden.
-Auf Handys, die das Symbol schon installiert haben, ändert es sich erst nach Entfernen und erneutem Hinzufügen.
+Die Symbol-Adressen tragen eine Versionsnummer (`?v=32`, in Manifest, `index.html`, `einrichten.html`, `sw.js`); bei jedem neuen Symbol hochzählen, damit Browser und Android-Chrome es nachladen. Auf Handys, die es schon installiert haben, kann das dauern; sicher geht es mit Entfernen und erneutem Hinzufügen (iPhone: nur so).
