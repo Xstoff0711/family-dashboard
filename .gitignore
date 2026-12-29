@@ -1,4 +1,25 @@
+# Daten der Familie, Rezeptbibliothek, Fotos, Sicherungen: gehören NIE ins Repo (Rechte Dritter, Privates)
 data/
+backups/
+.deploy/
+library/
+photos/
+*.db
+*.db-*
+*.sqlite*
+*.pem
+*.zip
+*.tar.gz
+# Bilder grundsätzlich nicht; nur die App-Symbole sind unten ausdrücklich erlaubt
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.gif
+*.avif
+!static/icon-192.png
+!static/icon-512.png
+!static/apple-touch-icon.png
 __pycache__/
 *.pyc
 .env

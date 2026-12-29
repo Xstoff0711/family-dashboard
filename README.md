@@ -284,3 +284,9 @@ Hinweise:
 - Kosten: keine, solange das Repository öffentlich ist (Actions und Registry sind dafür kostenlos).
 - Von Hand auf eine ältere Version: `DASHBOARD_IMAGE=ghcr.io/xstoff0711/family-dashboard:v24 docker compose up -d --no-build`
   (danach `sudo systemctl stop familiendashboard-update.timer`, sonst wird wieder auf die neueste gewechselt).
+
+## Keine fremden Inhalte im Repo
+Rezeptbibliothek (`data/library`), Fotos (`data/photos`), Datenbank, Sicherungen und Schlüssel liegen nur auf dem
+Homeserver und sind per `.gitignore` ausgeschlossen. Bilder dürfen nur die drei App-Symbole sein. `tests/test_repo_clean.py`
+läuft in jedem GitHub-Lauf und schlägt fehl, sobald Bilder, JSON-Daten, Datenbanken, Schlüssel oder große Dateien
+verfolgt werden. Die Startrezepte im Code sind eigene Formulierungen.
