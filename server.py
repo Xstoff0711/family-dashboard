@@ -22,7 +22,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from urllib.parse import urlencode, urlparse
+from urllib.parse import urlencode, urljoin, urlparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -289,6 +289,37 @@ def fetch_page(url):
         return raw.decode("utf-8", "replace")
 
 
+IMAGE_MAX_BYTES = 8 * 1024 * 1024
+IMAGE_TYPES = ("image/jpeg", "image/png", "image/webp", "image/gif")
+
+
+def fetch_image(url):
+    """Lädt ein Rezeptbild (nur öffentliche Adressen, nur Bildformate, max. 8 MB). Gibt (Bytes, Typ) zurück."""
+    u = urlparse(url)
+    if u.scheme not in ("http", "https") or not u.hostname or len(url) > 2000:
+        raise ImportError_("Ungültige Bildadresse.")
+    _check_public_host(u.hostname)
+    opener = urllib.request.build_opener(_SafeRedirect)
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (compatible; Familiendashboard/1.0; privat)",
+        "Accept": "image/webp,image/jpeg,image/png,image/*;q=0.5", "Referer": f"{u.scheme}://{u.hostname}/"})
+    try:
+        with opener.open(req, timeout=20) as r:
+            ctype = r.headers.get_content_type()
+            if ctype not in IMAGE_TYPES:
+                raise ImportError_("Der Link führt nicht zu einem unterstützten Bild.")
+            raw = r.read(IMAGE_MAX_BYTES + 1)
+    except ImportError_:
+        raise
+    except urllib.error.HTTPError as e:
+        raise ImportError_(f"Das Bild antwortet mit Fehler {e.code}.")
+    except (urllib.error.URLError, OSError, ValueError):
+        raise ImportError_("Das Bild konnte nicht geladen werden.")
+    if len(raw) > IMAGE_MAX_BYTES:
+        raise ImportError_("Das Bild ist zu groß.")
+    return raw, ctype
+
+
 def _walk_recipes(node, out):
     if isinstance(node, list):
         for x in node:
@@ -321,7 +352,38 @@ def _steps(v):
     return out
 
 
-def parse_recipe_page(page_html):
+def _image_url(rec, page_html, base):
+    """Hauptbild des Rezepts: schema.org `image`, sonst og:image. Nur http(s)-Adressen."""
+    def pick(v):
+        if isinstance(v, str):
+            return v
+        if isinstance(v, list):
+            for x in v:
+                u = pick(x)
+                if u:
+                    return u
+        if isinstance(v, dict):
+            return pick(v.get("url") or v.get("contentUrl"))
+        return ""
+    cand = pick(rec.get("image")) if rec else ""
+    if not cand:
+        for m in re.finditer(r"<meta\b[^>]*>", page_html, re.I):
+            tag = m.group(0)
+            if re.search(r'(?:property|name)=["\']og:image(?::secure_url)?["\']', tag, re.I):
+                c = re.search(r'content=["\']([^"\']+)["\']', tag, re.I)
+                if c:
+                    cand = html.unescape(c.group(1))
+                    break
+    if not cand:
+        return ""
+    try:
+        u = urljoin(base or "", cand.strip())
+    except ValueError:
+        return ""
+    return u if urlparse(u).scheme in ("http", "https") and len(u) <= 2000 else ""
+
+
+def parse_recipe_page(page_html, base=None):
     found = []
     for m in re.finditer(r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', page_html, re.S | re.I):
         try:
@@ -336,13 +398,17 @@ def parse_recipe_page(page_html):
         steps = [_txt(x) for x in _steps(rec.get("recipeInstructions")) if _txt(x)]
         name = _txt(str(rec.get("name", "")))
         if name and (ing or steps):
-            return {"name": name[:120], "keto": False, "kid": True, "ing": ing[:60], "steps": steps[:40]}
+            out = {"name": name[:120], "keto": False, "kid": True, "ing": ing[:60], "steps": steps[:40]}
+            img = _image_url(rec, page_html, base)
+            if img:
+                out["image"] = img
+            return out
     return None
 
 
 def import_url(url):
     try:
-        rec = parse_recipe_page(fetch_page(url.strip()))
+        rec = parse_recipe_page(fetch_page(url.strip()), url.strip())
     except ImportError_ as e:
         return 422, {"error": "import", "message": str(e)}
     except Exception as e:
@@ -887,6 +953,25 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": "bad_request", "message": "Ungültiger Link."})
             status, result = import_url(url)
             return self._json(status, result)
+        if path == "/api/import-image":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 4096:
+                    raise ValueError
+                url = str(json.loads(self.rfile.read(length).decode("utf-8")).get("url", ""))
+            except (ValueError, TypeError, AttributeError):
+                return self._json(400, {"error": "bad_request", "message": "Ungültige Bildadresse."})
+            try:
+                raw, ctype = fetch_image(url.strip())
+            except ImportError_ as e:
+                return self._json(422, {"error": "import", "message": str(e)})
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(raw)
+            return
         return self._json(404, {"error": "not found"})
 
     def _post_push(self, path, user):

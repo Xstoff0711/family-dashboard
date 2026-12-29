@@ -138,7 +138,7 @@ label.fl,div.fl{display:block;font-size:13px;color:var(--mut);margin-top:10px}
 </style>
 </head>
 <body>
-<header><h1>🏡 <span id="fam">Familie</span> <small style="font-size:11px;font-weight:400;color:var(--mut)">v30</small></h1><span id="sync"></span><button id="me" data-a="tab" data-t="profile" aria-label="Profil" hidden></button></header>
+<header><h1>🏡 <span id="fam">Familie</span> <small style="font-size:11px;font-weight:400;color:var(--mut)">v31</small></h1><span id="sync"></span><button id="me" data-a="tab" data-t="profile" aria-label="Profil" hidden></button></header>
 <main id="view"></main>
 <nav><div class="in" id="nav"></div></nav>
 <div id="modal"></div>
@@ -1809,7 +1809,15 @@ const ACT = {
       const r = await fetch('api/import-url', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url})});
       const d = await r.json().catch(() => ({}));
       if (!r.ok) { ui.modal = {type:'msg', title:'Import nicht möglich', text:d.message || 'Der Link konnte nicht gelesen werden.'}; render(); return; }
-      ui.modal = {type:'recipe', source:'link', r:{id:'', name:d.name, keto:d.keto, kid:d.kid, ing:d.ing, steps:d.steps, src:url}}; render();
+      let photoData = null;
+      if (d.image) {   // Foto der Seite: über den Server holen, klein umrechnen (800 px, JPEG ≈ 50–100 KB); bei Fehler einfach ohne Foto
+        ui.modal = {type:'busy', text:'🖼️ Foto wird geholt …'}; render();
+        try {
+          const ir = await fetch('api/import-image', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url:d.image})});
+          if (ir.ok) photoData = await shrink(await ir.blob(), 800, 0.72);
+        } catch (e) { photoData = null; }
+      }
+      ui.modal = {type:'recipe', source:'link', r:{id:'', name:d.name, keto:d.keto, kid:d.kid, ing:d.ing, steps:d.steps, src:url}, photoData}; render();
     } catch (e) {
       ui.modal = {type:'msg', title:'Import nicht möglich', text:'Der Server ist nicht erreichbar.'}; render();
     }

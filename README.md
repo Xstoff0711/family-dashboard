@@ -230,6 +230,13 @@ Web-Apps nicht.
 dafür einen Knopf ↗ (öffnet das Original in neuem Tab) und „Quelle: <Seite>“. Im Bearbeiten-Dialog
 lässt sich der Link auch nachtragen oder ändern.
 
+**Foto beim Link-Import (v31):** Der Import liest das Hauptbild der Seite (schema.org `image`, sonst `og:image`).
+Der Server holt es (`POST /api/import-image`, nur angemeldet, nur öffentliche Adressen, nur JPEG/PNG/WebP/GIF,
+max. 8 MB), der Browser rechnet es auf höchstens 800 px als JPEG (Qualität 72) um, meist 30–100 KB, und legt es
+wie ein eigenes Foto ins Rezept. Im Dialog lässt es sich ändern oder entfernen; klappt das Laden nicht, geht der
+Import ohne Foto weiter. Hinweis: Fotos auf Rezeptseiten gehören den Seitenbetreibern; für die private
+Familiensammlung gedacht, nicht zum Weitergeben.
+
 ## Rezeptbibliothek (v27)
 
 Die Rezepte-Seite zeigt **eine** Liste: zuerst eure Rezepte, darunter die freien Rezepte aus dem **deutschen Wikibooks-Kochbuch** (Lizenz CC BY-SA, ca. 600 Rezepte) mit Bild, Stichwort „📚 Bibliothek“ und einem ＋. Suche, Zutaten und Filter gelten für beides; ein Auswahlfeld stellt auf „Nur unsere Rezepte“ oder „Nur Bibliothek“ um (dann auch mit Art, z. B. Desserts, Getränke, und „Vegetarisch“). Antippen öffnet eine Vorschau mit Zutaten, Zubereitung und Foto; „＋ In unsere Rezepte“ öffnet den gewohnten Rezept-Dialog (prüfen, speichern). Übernommene Rezepte verschwinden aus dem Bibliotheksteil. „Kindgerecht“, „Thermomix“ und „Frühstück + Hauptgericht“ gibt es nur bei euren Rezepten und blenden die Bibliothek aus.
